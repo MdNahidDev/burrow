@@ -23,10 +23,10 @@ virtual disks (.vhdx etc.), `.ssh`, Documents/Desktop/Pictures, and honours your
 rules (`*` / `?` wildcards). Always use Dry-run first.
 
 ## What is real in the installed Windows app
-- **Apps**: lists your real installed programs (from the Windows registry) and real update availability.
-  Uninstall opens the program's own uninstaller, then Burrow searches for leftover files and
-  registry keys and lets you review and delete them (registry keys are backed up first to
-  `%LOCALAPPDATA%\Burrow\RegistryBackups`).
+- **Apps**: lists installed Win32 programs (from the Windows registry) and update availability.
+  Uninstall opens each program's own uninstaller, then Burrow searches for leftover files and registry keys
+  for review. The **Store apps** tab separately lists removable Microsoft Store / AppX packages for the
+  signed-in Windows user. It skips packages marked non-removable and protected Windows components.
 - **Deep Clean**: scans your real temp/cache folders, big installers in Downloads and developer
   build folders (node_modules, target, ...).
 - **Analyzer**: maps a real folder on your PC (choose any folder with the picker).
