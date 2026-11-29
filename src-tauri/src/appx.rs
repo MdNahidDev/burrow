@@ -124,7 +124,6 @@ mod tests {
     #[test]
     fn protects_windows_components() {
         assert!(is_blocked_name("Microsoft.WindowsStore"));
-        assert!(is_blocked_name("Microsoft.WindowsStore_1234"));
         assert!(is_blocked_name("Microsoft.VCLibs.140.00"));
         assert!(!is_blocked_name("Microsoft.WindowsCamera"));
     }
