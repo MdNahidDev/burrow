@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { InstalledApp, OsTarget, StartupItem } from '../types/burrow';
-import type { NativeStoreApp } from '../utils/tauriBridge';
+import { isTauriRuntime, type NativeStoreApp } from '../utils/tauriBridge';
 import { formatBytes, formatRelativeDays } from '../utils/format';
 import { AppBadge } from './AppBadge';
 
@@ -151,9 +151,10 @@ export function AppsView({
           </div>
 
           <button
+            disabled={tab === 'store' && !isTauriRuntime()}
             onClick={tab === 'store' ? onRefreshStoreApps : onRefresh}
             aria-label={tab === 'store' ? 'Refresh Microsoft Store apps' : 'Refresh app inventory'}
-            className="p-2 rounded-full glass-panel glass-panel-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            className="p-2 rounded-full glass-panel glass-panel-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -262,7 +263,7 @@ export function AppsView({
                 <button type="button" disabled={removingStoreAppId === app.packageFullName} onClick={async () => { setRemovingStoreAppId(app.packageFullName); try { await onRemoveStoreApp(app); } finally { setRemovingStoreAppId(null); } }} className="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--status-danger)] border border-[var(--border-subtle)] hover:bg-[var(--bg-inset)] disabled:opacity-50">{removingStoreAppId === app.packageFullName ? 'Removing…' : 'Remove'}</button>
               </div>
             ))}
-            {filteredStoreApps.length === 0 && <div className="py-12 text-center text-xs text-[var(--text-muted)]">{storeApps.length === 0 ? 'No removable Microsoft Store apps found, or inventory has not loaded yet.' : 'No Store apps match your search.'}</div>}
+            {filteredStoreApps.length === 0 && <div className="py-12 text-center text-xs text-[var(--text-muted)]">{!isTauriRuntime() ? 'Store app inventory is available in the native Windows desktop app, not the browser preview.' : storeApps.length === 0 ? 'No removable Microsoft Store apps found, or inventory has not loaded yet.' : 'No Store apps match your search.'}</div>}
           </div>
         ) : tab !== 'startup' ? (
           <div className="space-y-1">
