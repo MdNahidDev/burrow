@@ -89,7 +89,7 @@ pub async fn remove_store_app(package_full_name: String) -> Result<String, Strin
     }
 
     tauri::async_runtime::spawn_blocking(move || {
-        let encoded = package_full_name.replace('\\'', "''");
+        let encoded = package_full_name;
         let script = format!(r#"
 $ErrorActionPreference = 'Stop'
 $target = Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{encoded}' }} | Select-Object -First 1
