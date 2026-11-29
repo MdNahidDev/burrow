@@ -14,6 +14,21 @@ mod files;
 mod native;
 mod appx;
 
+pub(crate) fn parse_json_collection<T: serde::de::DeserializeOwned>(
+    raw: &str,
+) -> Result<Vec<T>, serde_json::Error> {
+    let value: serde_json::Value = serde_json::from_str(raw)?;
+    match value {
+        serde_json::Value::Null => Ok(Vec::new()),
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect(),
+        item => Ok(vec![serde_json::from_value(item)?]),
+    }
+}
+
+
 struct TelemetryState {
     sys: Mutex<System>,
     disks: Mutex<Disks>,
@@ -156,7 +171,7 @@ ConvertTo-Json -InputObject $items -Depth 4 -Compress
             if trimmed.is_empty() || trimmed == "null" {
                 return Ok(Vec::new());
             }
-            serde_json::from_str::<Vec<DriveHealthMetric>>(trimmed)
+            parse_json_collection::<DriveHealthMetric>(trimmed)
                 .map_err(|e| format!("Could not parse Windows drive health data: {}", e))
         })
         .await
@@ -287,7 +302,7 @@ ConvertTo-Json -InputObject $items -Depth 4 -Compress
             if trimmed.is_empty() || trimmed == "null" {
                 return Ok(Vec::new());
             }
-            let raw = serde_json::from_str::<Vec<BatteryHealthRaw>>(trimmed)
+            let raw = parse_json_collection::<BatteryHealthRaw>(trimmed)
                 .map_err(|e| format!("Could not parse Windows battery health data: {}", e))?;
             Ok(raw.into_iter().map(|battery| {
                 let health_percent = battery_capacity_health(
