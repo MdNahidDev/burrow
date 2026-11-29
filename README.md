@@ -31,6 +31,11 @@ rules (`*` / `?` wildcards). Always use Dry-run first.
   build folders (node_modules, target, ...).
 - **Analyzer**: maps a real folder on your PC (choose any folder with the picker).
 - **Startup**: real startup programs; turning one off/on changes the same switch Task Manager uses.
+- **Hardware health**: Status reads physical-drive health/reliability counters and battery capacity data
+  when Windows and the device firmware expose them. Battery health is calculated from full-charge
+  capacity divided by design capacity; it is not a laboratory measurement. Unsupported values stay blank.
+- Store app removal is scoped to the current Windows user. Burrow does not use `-AllUsers` or remove
+  provisioned packages, and protected Windows components/framework packages are excluded.
 - Some items (Windows Update cache, system startup items) need **Run as administrator**.
 
 ## New in this version
@@ -43,3 +48,15 @@ rules (`*` / `?` wildcards). Always use Dry-run first.
 - **Duplicates**: files are compared by content (not name). Tick the copies you want to remove; one copy of
   each file is always kept, and every file is re-checked right before it is deleted.
 - **Apps**: real program icons are shown for installed programs and startup items.
+
+## Hardware data availability
+
+Drive temperature, wear, power-on hours and error counters depend on the drive, controller and Windows
+Storage Management provider. Battery design/full-charge capacity and cycle count depend on the ACPI
+battery driver and firmware. A blank value means Windows did not provide that measurement; Burrow does
+not estimate or substitute a fabricated sensor reading.
+
+## Development checks
+
+On the `feature/windows-health-and-appx` branch, the Windows workflow runs TypeScript checks and
+builds the Tauri Windows app. Rust unit tests are also invoked in the workflow.
