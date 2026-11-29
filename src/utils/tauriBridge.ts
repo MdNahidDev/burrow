@@ -150,6 +150,7 @@ export interface NativeAnalyzeResult {
 }
 
 export const listInstalledAppsTauri = () => invokeTauri<NativeApp[]>('list_installed_apps');
+export const listInstalledAppsQuickTauri = () => invokeTauri<NativeApp[]>('list_installed_apps_quick');
 export const uninstallAppTauri = (appId: string) => invokeTauri<string>('uninstall_app', { appId });
 export const listAppUpdatesTauri = () => invokeTauri<NativeUpdate[]>('list_app_updates');
 export const listStartupItemsTauri = () => invokeTauri<NativeStartup[]>('list_startup_items');

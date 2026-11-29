@@ -186,7 +186,8 @@ export function startupFromNative(list: NativeStartup[]): StartupItem[] {
     mechanism: 'RegistryRun',
     path: `${hive[s.scope] ?? s.scope}\\${s.name}`,
     os: 'windows',
-    impact: s.scope === 'HKCU' ? 'medium' : 'low',
+    impact: 'low',
+    impactUnknown: true, // Windows does not expose a real figure here, so none is shown
     enabled: s.enabled,
     requiresAdmin: s.scope !== 'HKCU',
     iconPath: s.iconPath || undefined,

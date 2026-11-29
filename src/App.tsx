@@ -49,6 +49,7 @@ import {
   findAppLeftoversTauri,
   isTauriRuntime,
   listAppUpdatesTauri,
+  listInstalledAppsQuickTauri,
   listInstalledAppsTauri,
   listStartupItemsTauri,
   runWindowsOptimizeTauri,
@@ -59,6 +60,8 @@ import {
   uninstallAppTauri,
   type LeftoverItem,
   type LeftoverQuery,
+  type NativeApp,
+  type NativeUpdate,
   type LeftoverResult,
 } from './utils/tauriBridge';
 import {
@@ -89,6 +92,9 @@ const BACKDROP_VAR_BY_TAB: Record<MainTab, string> = {
   analyzer: 'var(--backdrop-analyze)',
   status: 'var(--backdrop-status)',
 };
+
+type RunSection = 'clean' | 'uninstall' | 'updates' | 'startup' | 'optimize';
+const ALL_SECTIONS: RunSection[] = ['clean', 'uninstall', 'updates', 'startup', 'optimize'];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('clean');
@@ -215,23 +221,36 @@ export default function App() {
   }, [showToast]);
 
   // Real list of installed programs, available updates and startup items.
+  const nativeAppsRef = useRef<NativeApp[]>([]);
+  const nativeUpdatesRef = useRef<NativeUpdate[]>([]);
+
   const refreshNativeApps = useCallback(async () => {
     if (!isTauriRuntime()) return;
+    const apply = () => setAppsList(appsFromNative(nativeAppsRef.current, nativeUpdatesRef.current));
     try {
-      // Show the program list straight away; the update check (winget) can be slow.
-      const [apps, startup] = await Promise.all([
-        listInstalledAppsTauri(),
-        listStartupItemsTauri().catch(() => []),
-      ]);
-      setAppsList(appsFromNative(apps, []));
-      setNativeStartup(startupFromNative(startup));
-      setStartupStates({});
+      // 1. Names and icon files first: the list and its icons appear almost at once.
+      nativeAppsRef.current = await listInstalledAppsQuickTauri();
+      nativeUpdatesRef.current = [];
+      apply();
       setAppsLoaded(true);
+
+      // 2. Sizes/leftovers, startup items and the update check run side by side and fill in as they finish.
+      listStartupItemsTauri()
+        .then((startup) => {
+          setNativeStartup(startupFromNative(startup));
+          setStartupStates({});
+        })
+        .catch(() => undefined);
       listAppUpdatesTauri()
-        .then((updates) => setAppsList(appsFromNative(apps, updates)))
+        .then((updates) => {
+          nativeUpdatesRef.current = updates;
+          apply();
+        })
         .catch(() => showToast('Update checks need the Windows Package Manager, which was not found.'));
+      nativeAppsRef.current = await listInstalledAppsTauri();
+      apply();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not read the installed programs.');
+      showToast(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Could not read the installed programs.');
     }
   }, [showToast]);
 
@@ -287,7 +306,7 @@ export default function App() {
   );
 
   // Staged action arrays (honoring protected folders)
-  const stagedCleanTargets = useMemo(
+  const allStagedCleanTargets = useMemo(
     () =>
       cleanTargets.filter(
         (t) => selectedCleanIds.has(t.id) && !matchesWhitelist(t.path, activeWhitelistPatterns),
@@ -295,7 +314,7 @@ export default function App() {
     [cleanTargets, selectedCleanIds, activeWhitelistPatterns],
   );
 
-  const stagedPurgeProjects = useMemo(
+  const allStagedPurgeProjects = useMemo(
     () =>
       purgeProjects.filter(
         (p) => selectedPurgeIds.has(p.id) && !matchesWhitelist(p.path, activeWhitelistPatterns),
@@ -303,35 +322,35 @@ export default function App() {
     [purgeProjects, selectedPurgeIds, activeWhitelistPatterns],
   );
 
-  const stagedUninstallApps = useMemo(
+  const allStagedUninstallApps = useMemo(
     () => appsList.filter((a) => selectedUninstallIds.has(a.id)),
     [appsList, selectedUninstallIds],
   );
 
-  const stagedUpgradeApps = useMemo(
+  const allStagedUpgradeApps = useMemo(
     () => appsList.filter((a) => selectedUpgradeIds.has(a.id)),
     [appsList, selectedUpgradeIds],
   );
 
-  const stagedOptimizeTasks = useMemo(
+  const allStagedOptimizeTasks = useMemo(
     () => WINDOWS_OPTIMIZE.filter((o) => selectedOptimizeIds.has(o.id)),
     [selectedOptimizeIds],
   );
 
-  const stagedStartupChanges = useMemo(
+  const allStagedStartupChanges = useMemo(
     () => startupItems.filter((s) => s.id in startupStates),
     [startupItems, startupStates],
   );
 
   const totalSelectedReclaimable = useMemo(() => {
-    const cleanBytes = stagedCleanTargets.reduce((s, t) => s + t.sizeBytes, 0);
-    const purgeBytes = stagedPurgeProjects.reduce((s, p) => s + p.sizeBytes, 0);
-    const uninstallBytes = stagedUninstallApps.reduce(
+    const cleanBytes = allStagedCleanTargets.reduce((s, t) => s + t.sizeBytes, 0);
+    const purgeBytes = allStagedPurgeProjects.reduce((s, p) => s + p.sizeBytes, 0);
+    const uninstallBytes = allStagedUninstallApps.reduce(
       (s, a) => s + a.leftovers.reduce((ls, l) => ls + l.sizeBytes, 0),
       0,
     );
     return cleanBytes + purgeBytes + uninstallBytes;
-  }, [stagedCleanTargets, stagedPurgeProjects, stagedUninstallApps]);
+  }, [allStagedCleanTargets, allStagedPurgeProjects, allStagedUninstallApps]);
 
   const toggleSet = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string) => {
     setter((prev) => {
@@ -383,10 +402,58 @@ export default function App() {
     showToast(`Applied preset "${profile.name}"`);
   };
 
-  const openActionRunner = () => {
+  // Which kinds of action a button runs, and whether each kind asks first or runs directly.
+  const [confirmSections, setConfirmSections] = useState<Record<RunSection, boolean>>(() => {
+    const all: Record<RunSection, boolean> = { clean: true, uninstall: true, updates: true, startup: true, optimize: true };
+    try {
+      const saved = JSON.parse(localStorage.getItem('burrow.confirmSections') ?? '{}');
+      return { ...all, ...saved };
+    } catch {
+      return all;
+    }
+  });
+  const setConfirmFor = (section: RunSection, ask: boolean) =>
+    setConfirmSections((prev) => {
+      const next = { ...prev, [section]: ask };
+      try {
+        localStorage.setItem('burrow.confirmSections', JSON.stringify(next));
+      } catch {
+        /* settings still work for this session */
+      }
+      return next;
+    });
+  const [runScope, setRunScope] = useState<RunSection[]>(ALL_SECTIONS);
+
+  // Only the actions of the section whose button was pressed are shown and run.
+  const stagedCleanTargets = useMemo(() => (runScope.includes('clean') ? allStagedCleanTargets : []), [runScope, allStagedCleanTargets]);
+  const stagedPurgeProjects = useMemo(() => (runScope.includes('clean') ? allStagedPurgeProjects : []), [runScope, allStagedPurgeProjects]);
+  const stagedUninstallApps = useMemo(() => (runScope.includes('uninstall') ? allStagedUninstallApps : []), [runScope, allStagedUninstallApps]);
+  const stagedUpgradeApps = useMemo(() => (runScope.includes('updates') ? allStagedUpgradeApps : []), [runScope, allStagedUpgradeApps]);
+  const stagedOptimizeTasks = useMemo(() => (runScope.includes('optimize') ? allStagedOptimizeTasks : []), [runScope, allStagedOptimizeTasks]);
+  const stagedStartupChanges = useMemo(() => (runScope.includes('startup') ? allStagedStartupChanges : []), [runScope, allStagedStartupChanges]);
+
+  /** Opens the review screen, or runs straight away when every involved section is set to "run directly". */
+  const requestRun = (scope: RunSection[]) => {
+    const staged: Record<RunSection, number> = {
+      clean: allStagedCleanTargets.length + allStagedPurgeProjects.length,
+      uninstall: allStagedUninstallApps.length,
+      updates: allStagedUpgradeApps.length,
+      startup: allStagedStartupChanges.length,
+      optimize: allStagedOptimizeTasks.length,
+    };
+    const involved = scope.filter((sec) => staged[sec] > 0);
+    setRunScope(scope);
+    if (involved.length > 0 && involved.every((sec) => !confirmSections[sec])) {
+      setActionResults(null);
+      setDrawerOpen(false);
+      handleExecuteActions(false, scope, true);
+      return;
+    }
     setActionResults(null);
     setDrawerOpen(true);
   };
+
+  const openActionRunner = () => requestRun(ALL_SECTIONS);
 
   // What to search for once a program is gone (or when it has no uninstaller).
   const leftoverQueryFor = (app: InstalledApp, force: boolean): LeftoverQuery => {
@@ -412,37 +479,54 @@ export default function App() {
     }
   };
 
-  // Load real program icons in the background (in small batches so the list shows first).
+  // Load real icons (installed programs, startup items and the busiest running programs).
+  // Each file is asked for only once; icons are cached on disk so the next start is instant.
+  const requestedIcons = useRef<Set<string>>(new Set());
+  const loadIcons = useCallback(async (wanted: { id: string; path: string }[]) => {
+    const fresh = wanted.filter((w) => !requestedIcons.current.has(w.id));
+    fresh.forEach((w) => requestedIcons.current.add(w.id));
+    if (fresh.length === 0) return;
+    const chunks: { id: string; path: string }[][] = [];
+    for (let i = 0; i < fresh.length; i += 24) chunks.push(fresh.slice(i, i + 24));
+    let next = 0;
+    // three batches at a time, so a long list does not wait in a single queue
+    await Promise.all(
+      [0, 1, 2].map(async () => {
+        while (next < chunks.length) {
+          const chunk = chunks[next++];
+          try {
+            const got = await getAppIconsTauri(chunk);
+            setIcons((prev) => {
+              const out = { ...prev };
+              for (const w of chunk) out[w.id] = got[w.id] ? `data:image/png;base64,${got[w.id]}` : '';
+              return out;
+            });
+          } catch {
+            /* icons are optional */
+          }
+        }
+      }),
+    );
+  }, []);
+
   useEffect(() => {
     if (!native) return;
-    const wanted = [
-      ...appsList.map((a) => ({ id: a.id, path: a.iconPath })),
-      ...nativeStartup.map((s) => ({ id: s.id, path: s.iconPath })),
-    ].filter((x): x is { id: string; path: string } => !!x.path && !(x.id in icons));
-    if (wanted.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      for (let i = 0; i < wanted.length && !cancelled; i += 40) {
-        try {
-          const got = await getAppIconsTauri(wanted.slice(i, i + 40));
-          if (cancelled) return;
-          setIcons((prev) => {
-            const next = { ...prev };
-            for (const w of wanted.slice(i, i + 40)) {
-              next[w.id] = got[w.id] ? `data:image/png;base64,${got[w.id]}` : '';
-            }
-            return next;
-          });
-        } catch {
-          return;
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [native, appsList, nativeStartup]);
+    loadIcons(
+      [
+        ...appsList.map((a) => ({ id: a.id, path: a.iconPath })),
+        ...nativeStartup.map((s) => ({ id: s.id, path: s.iconPath })),
+      ].filter((x): x is { id: string; path: string } => !!x.path),
+    );
+  }, [native, appsList, nativeStartup, loadIcons]);
+
+  useEffect(() => {
+    if (!native || !telemetry) return;
+    loadIcons(
+      telemetry.processes
+        .filter((p) => !!p.exePath)
+        .map((p) => ({ id: `exe:${(p.exePath as string).toLowerCase()}`, path: p.exePath as string })),
+    );
+  }, [native, telemetry, loadIcons]);
 
   const appsWithIcons = useMemo(
     () => appsList.map((a) => (icons[a.id] ? { ...a, iconUrl: icons[a.id] } : a)),
@@ -488,10 +572,17 @@ export default function App() {
   };
 
   // Execute staged Windows actions via native Rust Tauri commands (or instant local preview update)
-  const handleExecuteActions = async (asDryRun: boolean) => {
+  const handleExecuteActions = async (asDryRun: boolean, scope: RunSection[] = runScope, direct = false) => {
     if (executingRef.current) return;
     executingRef.current = true;
     setExecutingActions(true);
+    // Use the scope passed in (not state), so a direct run never picks up other sections' items.
+    const stagedCleanTargets = scope.includes('clean') ? allStagedCleanTargets : [];
+    const stagedPurgeProjects = scope.includes('clean') ? allStagedPurgeProjects : [];
+    const stagedUninstallApps = scope.includes('uninstall') ? allStagedUninstallApps : [];
+    const stagedUpgradeApps = scope.includes('updates') ? allStagedUpgradeApps : [];
+    const stagedOptimizeTasks = scope.includes('optimize') ? allStagedOptimizeTasks : [];
+    const stagedStartupChanges = scope.includes('startup') ? allStagedStartupChanges : [];
     try {
       const report: ActionExecutionItem[] = [];
       const tauriAttached = isTauriRuntime();
@@ -503,14 +594,14 @@ export default function App() {
 
       // 1. Temp, caches, installers, and build clutter folders
       const folderTargets = [
-        ...stagedCleanTargets.map((t) => ({
+        ...allStagedCleanTargets.map((t) => ({
           id: t.id,
           title: t.title,
           path: t.path,
           bytes: t.sizeBytes,
           minAgeDays: t.minAgeDays ?? 0,
         })),
-        ...stagedPurgeProjects.map((p) => ({
+        ...allStagedPurgeProjects.map((p) => ({
           id: p.id,
           title: `${p.projectName} (${p.artifactType})`,
           path: p.path,
@@ -574,8 +665,8 @@ export default function App() {
       }
 
       // 2. App uninstalls & leftover cleanup (respecting protected folder whitelist)
-      if (stagedUninstallApps.length > 0) {
-        for (const app of stagedUninstallApps) {
+      if (allStagedUninstallApps.length > 0) {
+        for (const app of allStagedUninstallApps) {
           const eligibleLeftovers = app.leftovers.filter(
             (l) => !matchesWhitelist(l.path, activeWhitelistPatterns),
           );
@@ -626,8 +717,8 @@ export default function App() {
       }
 
       // 3. App updates via winget
-      if (stagedUpgradeApps.length > 0) {
-        for (const app of stagedUpgradeApps) {
+      if (allStagedUpgradeApps.length > 0) {
+        for (const app of allStagedUpgradeApps) {
           let ok = true;
           let status = asDryRun ? `Ready (${app.latestVersion})` : `Updated to ${app.latestVersion}`;
           if (tauriAttached) {
@@ -651,8 +742,8 @@ export default function App() {
       }
 
       // 4. Windows system tune-ups (allowlisted by task ID in Rust)
-      if (stagedOptimizeTasks.length > 0) {
-        for (const task of stagedOptimizeTasks) {
+      if (allStagedOptimizeTasks.length > 0) {
+        for (const task of allStagedOptimizeTasks) {
           let ok = true;
           let status = asDryRun ? 'Verified' : 'Applied';
           if (tauriAttached) {
@@ -676,7 +767,7 @@ export default function App() {
       }
 
       // 5. Startup changes
-      for (const st of stagedStartupChanges) {
+      for (const st of allStagedStartupChanges) {
         let ok = true;
         let status = asDryRun ? 'Verified' : st.enabled ? 'Enabled' : 'Paused';
         if (tauriAttached && !asDryRun) {
@@ -700,13 +791,14 @@ export default function App() {
 
       const reclaimedBytes = report.filter((r) => r.ok).reduce((s, r) => s + r.bytes, 0);
       setActionResults(report);
+      if (direct) setDrawerOpen(true); // show what happened after a direct run
       if (queueForReview.length > 0) setLeftoverQueue(queueForReview);
 
       // Update live UI state only for actions that actually succeeded
       if (!asDryRun) {
         if (tauriAttached) {
           await refreshNativeWindowsTargets();
-          if (stagedUninstallApps.length > 0 || stagedUpgradeApps.length > 0 || stagedStartupChanges.length > 0) {
+          if (allStagedUninstallApps.length > 0 || allStagedUpgradeApps.length > 0 || allStagedStartupChanges.length > 0) {
             await refreshNativeApps();
           }
         } else {
@@ -866,7 +958,7 @@ export default function App() {
             onSelectStalePurge={(ids) => setSelectedPurgeIds(new Set(ids))}
             onChangeThreshold={setStaleThresholdDays}
             onAddWhitelist={(pattern, reason) => handleAddWhitelist(pattern, reason, WINDOWS_OS)}
-            onOpenDryRun={openActionRunner}
+            onOpenDryRun={() => requestRun(['clean'])}
             onRescan={native ? refreshNativeWindowsTargets : undefined}
             onQuitApp={native ? handleQuitApp : undefined}
           />
@@ -887,7 +979,7 @@ export default function App() {
               setStartupStates((prev) => ({ ...prev, [id]: !current.enabled }));
               showToast(`${current.name} marked ${current.enabled ? 'paused' : 'enabled'}.`);
             }}
-            onOpenDryRun={openActionRunner}
+            onOpenDryRun={() => requestRun(['uninstall', 'updates', 'startup'])}
             onRefresh={() => {
               if (native) refreshNativeApps();
               showToast('Refreshing your installed programs…');
@@ -911,7 +1003,7 @@ export default function App() {
               setStartupStates((prev) => ({ ...prev, [id]: !current.enabled }));
               showToast(`${current.name} marked ${current.enabled ? 'paused' : 'enabled'}.`);
             }}
-            onOpenDryRun={openActionRunner}
+            onOpenDryRun={() => requestRun(['optimize', 'startup'])}
           />
         )}
 
@@ -934,6 +1026,7 @@ export default function App() {
           <StatusView
             os={WINDOWS_OS}
             telemetry={telemetry}
+            icons={icons}
             loading={telemetryLoading}
             polling={polling}
             onTogglePolling={() => setPolling(!polling)}
@@ -1055,24 +1148,49 @@ export default function App() {
                         )}
                       </div>
                     )}
-                    <div className="p-5 flex items-center justify-between gap-4">
+                    <div className="p-5 space-y-3">
                       <div className="space-y-1">
                         <div className="text-sm font-semibold text-[var(--text-primary)]">
-                          Default dry-run safety
+                          Ask before running
                         </div>
                         <p className="text-xs text-[var(--text-secondary)]">
-                          Keep safety confirmation active for saved presets
+                          Choose for each part of Burrow. “Ask first” shows the review screen. “Run directly”
+                          does it as soon as you press the button, then shows what happened. Each button only
+                          runs its own section.
                         </p>
                       </div>
-                      <button
-                        onClick={() => setDryRunDefault(!dryRunDefault)}
-                        role="switch"
-                        aria-checked={dryRunDefault}
-                        className="inline-flex items-center gap-2 px-4 py-1.5 text-xs font-medium rounded-full glass-panel glass-panel-hover text-[var(--text-primary)]"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-safe)]" />
-                        {dryRunDefault ? 'Safety on' : 'Direct apply'}
-                      </button>
+                      <div className="divide-y divide-[var(--border-subtle)]">
+                        {(
+                          [
+                            ['clean', 'Clean', 'Temp files, app caches, installers, build folders, Recycle Bin'],
+                            ['uninstall', 'Uninstall apps', 'Programs and their leftovers (you still review leftovers)'],
+                            ['updates', 'Update apps', 'Install available program updates'],
+                            ['startup', 'Startup items', 'Turn programs on or off at sign-in'],
+                            ['optimize', 'System tune-ups', 'DNS, icon cache, search index, WSL'],
+                          ] as [RunSection, string, string][]
+                        ).map(([key, label, hint]) => (
+                          <div key={key} className="py-2.5 flex items-center justify-between gap-4">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-[var(--text-primary)]">{label}</div>
+                              <div className="text-[11px] text-[var(--text-muted)] truncate">{hint}</div>
+                            </div>
+                            <button
+                              onClick={() => setConfirmFor(key, !confirmSections[key])}
+                              role="switch"
+                              aria-checked={confirmSections[key]}
+                              aria-label={`Ask before running: ${label}`}
+                              className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-full whitespace-nowrap ${
+                                confirmSections[key]
+                                  ? 'glass-panel glass-panel-hover text-[var(--text-primary)]'
+                                  : 'bg-[var(--pill-active-bg)] text-[var(--pill-active-text)]'
+                              }`}
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              {confirmSections[key] ? 'Ask first' : 'Run directly'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="p-5 flex items-center justify-between gap-4">
@@ -1174,14 +1292,23 @@ export default function App() {
         open={drawerOpen}
         dryRun={dryRunDefault}
         executing={executingActions}
-        cleanTargets={stagedCleanTargets}
-        purgeProjects={stagedPurgeProjects}
-        uninstallApps={stagedUninstallApps}
-        upgradeApps={stagedUpgradeApps}
-        optimizeTasks={stagedOptimizeTasks}
-        startupChanges={stagedStartupChanges}
+        cleanTargets={allStagedCleanTargets}
+        purgeProjects={allStagedPurgeProjects}
+        uninstallApps={allStagedUninstallApps}
+        upgradeApps={allStagedUpgradeApps}
+        optimizeTasks={allStagedOptimizeTasks}
+        startupChanges={allStagedStartupChanges}
         results={actionResults}
-        onRunAction={handleExecuteActions}
+        onRunAction={(dry) => handleExecuteActions(dry, runScope)}
+        skipAskLabel={
+          runScope.length < ALL_SECTIONS.length
+            ? 'Don’t ask again for this section (change anytime in Settings)'
+            : undefined
+        }
+        onSkipAsk={() => {
+          runScope.forEach((sec) => setConfirmFor(sec, false));
+          showToast('Got it. This section now runs directly. You can change that in Settings.');
+        }}
         onClose={() => {
           setDrawerOpen(false);
           setActionResults(null);

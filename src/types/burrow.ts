@@ -44,6 +44,7 @@ export interface ProcessMetric {
   cpuPct: number;
   memMb: number;
   command: string;
+  exePath?: string;
 }
 
 export interface TelemetrySnapshot {
@@ -147,6 +148,8 @@ export interface StartupItem {
   path: string;
   os: OsTarget;
   impact: 'high' | 'medium' | 'low';
+  /** True when Windows gives no real startup-impact figure; the badge is then hidden. */
+  impactUnknown?: boolean;
   enabled: boolean;
   requiresAdmin: boolean;
   locked?: boolean;

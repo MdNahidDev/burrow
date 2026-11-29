@@ -558,6 +558,50 @@ pub fn pick_icon_path(display_icon: &str, location: &str, app_name: &str) -> Opt
         .or_else(|| exes.into_iter().next())
 }
 
+/// Icons are remembered on disk, so the next start shows them instantly.
+fn icon_cache_dir() -> PathBuf {
+    match env::var("LOCALAPPDATA") {
+        Ok(l) if !l.trim().is_empty() => PathBuf::from(l).join("Burrow").join("icon-cache"),
+        _ => env::temp_dir().join("burrow-icon-cache"),
+    }
+}
+
+/// Cache key from the file's path, size and modified time, so an updated program gets a fresh icon.
+fn icon_cache_key(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok()?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    let mut h = Sha256::new();
+    h.update(path.to_string_lossy().to_lowercase().as_bytes());
+    h.update(mtime.to_le_bytes());
+    h.update(meta.len().to_le_bytes());
+    Some(format!("{:x}", h.finalize())[..32].to_string())
+}
+
+/// Splits requests into icons already cached and requests still to be read.
+fn icons_from_cache<'a>(dir: &Path, items: &[&'a IconRequest]) -> (HashMap<String, String>, Vec<&'a IconRequest>) {
+    let mut hits = HashMap::new();
+    let mut misses = Vec::new();
+    for it in items {
+        let cached = icon_cache_key(Path::new(&it.path))
+            .and_then(|k| fs::read_to_string(dir.join(format!("{}.b64", k))).ok())
+            .filter(|b| !b.trim().is_empty());
+        match cached {
+            Some(b64) => {
+                hits.insert(it.id.clone(), b64.trim().to_string());
+            }
+            None => misses.push(*it),
+        }
+    }
+    (hits, misses)
+}
+
+fn store_icon_cache(dir: &Path, path: &str, b64: &str) {
+    if let Some(k) = icon_cache_key(Path::new(path)) {
+        let _ = fs::create_dir_all(dir);
+        let _ = fs::write(dir.join(format!("{}.b64", k)), b64);
+    }
+}
+
 /// Returns `id -> PNG (base64)` for every request whose icon could be read.
 #[tauri::command]
 pub async fn get_app_icons(items: Vec<IconRequest>) -> HashMap<String, String> {
@@ -571,6 +615,12 @@ pub async fn get_app_icons(items: Vec<IconRequest>) -> HashMap<String, String> {
         if good.is_empty() {
             return HashMap::new();
         }
+        let cache = icon_cache_dir();
+        let (mut map, misses) = icons_from_cache(&cache, &good);
+        if misses.is_empty() {
+            return map;
+        }
+        let good = misses;
         let list_file = env::temp_dir().join(format!("burrow-icons-{}.txt", std::process::id()));
         let body = good.iter().map(|i| format!("{}\t{}", i.id, i.path)).collect::<Vec<_>>().join("\n");
         if fs::write(&list_file, body).is_err() {
@@ -593,12 +643,15 @@ foreach ($line in (Get-Content -LiteralPath $env:BURROW_LIST -Encoding UTF8)) {
 }"#;
         let out = run_powershell(script, &[("BURROW_LIST", &list_file.to_string_lossy())]);
         let _ = fs::remove_file(&list_file);
-        let mut map = HashMap::new();
         if let Ok(text) = out {
+            let path_of: HashMap<&str, &str> = good.iter().map(|i| (i.id.as_str(), i.path.as_str())).collect();
             for line in text.lines() {
                 if let Some((id, b64)) = line.split_once('\t') {
                     if !b64.trim().is_empty() {
                         map.insert(id.to_string(), b64.trim().to_string());
+                        if let Some(p) = path_of.get(id) {
+                            store_icon_cache(&cache, p, b64.trim());
+                        }
                     }
                 }
             }
@@ -659,6 +712,29 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn icon_cache_hits_until_the_program_file_changes() {
+        let dir = temp_dir("iconcache");
+        let exe = dir.join("app.exe");
+        fs::write(&exe, "v1").unwrap();
+        let cache = dir.join("cache");
+        let req = IconRequest { id: "app".into(), path: exe.to_string_lossy().to_string() };
+
+        let (hits, misses) = icons_from_cache(&cache, &[&req]);
+        assert!(hits.is_empty() && misses.len() == 1, "nothing cached yet");
+
+        store_icon_cache(&cache, &req.path, "QUJD");
+        let (hits, misses) = icons_from_cache(&cache, &[&req]);
+        assert_eq!(hits.get("app").map(|s| s.as_str()), Some("QUJD"));
+        assert!(misses.is_empty());
+
+        // the program is updated: the old icon must not be reused
+        fs::write(&exe, "version two, longer").unwrap();
+        let (hits, misses) = icons_from_cache(&cache, &[&req]);
+        assert!(hits.is_empty() && misses.len() == 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

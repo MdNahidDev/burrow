@@ -210,7 +210,7 @@ pub struct InstalledAppInfo {
     pub leftovers: Vec<AppLeftoverInfo>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 struct RawApp {
     #[serde(default)]
     id: String,
@@ -300,13 +300,24 @@ if (-not $items) {{ '[]' }} else {{ ConvertTo-Json -InputObject @($items) -Compr
     serde_json::from_str(&json).map_err(|e| format!("Unexpected app list format: {}", e))
 }
 
-fn list_installed_apps_sync() -> Result<Vec<InstalledAppInfo>, String> {
-    let raw = read_raw_apps()?;
+/// The registry only needs reading once per refresh: the quick list stores it for the detailed list.
+static RAW_CACHE: Mutex<Option<(Instant, Vec<RawApp>)>> = Mutex::new(None);
 
-    // Same program is often registered twice (32/64-bit); keep one entry.
+fn read_raw_apps_cached(max_age: Duration) -> Result<Vec<RawApp>, String> {
+    if let Some((at, apps)) = RAW_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < max_age {
+            return Ok(apps.clone());
+        }
+    }
+    let fresh = read_raw_apps()?;
+    *RAW_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fresh.clone()));
+    Ok(fresh)
+}
+
+/// Same program is often registered twice (32/64-bit); keep one entry.
+fn dedupe_raw(raw: Vec<RawApp>) -> Vec<RawApp> {
     let mut seen: HashSet<String> = HashSet::new();
-    let raw: Vec<RawApp> = raw
-        .into_iter()
+    raw.into_iter()
         .filter(|a| !a.id.is_empty() && !a.name.trim().is_empty())
         .filter(|a| {
             seen.insert(format!(
@@ -315,7 +326,47 @@ fn list_installed_apps_sync() -> Result<Vec<InstalledAppInfo>, String> {
                 a.version.clone().unwrap_or_default()
             ))
         })
+        .collect()
+}
+
+/// Names, versions and icon files only (no folder sizes or leftover search), so the Apps list
+/// and its icons can appear almost immediately.
+fn list_installed_apps_quick_sync() -> Result<Vec<InstalledAppInfo>, String> {
+    let fresh = read_raw_apps()?;
+    *RAW_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fresh.clone()));
+    let mut apps: Vec<InstalledAppInfo> = dedupe_raw(fresh)
+        .into_iter()
+        .map(|a| {
+            let location = a.location.clone().unwrap_or_default().trim_matches('"').to_string();
+            let icon_path = crate::files::pick_icon_path(a.icon.as_deref().unwrap_or(""), &location, &a.name)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            InstalledAppInfo {
+                binary_size_bytes: (a.size_kb.unwrap_or(0.0).max(0.0) * 1024.0) as u64,
+                installed_days_ago: install_age_days(a.date.as_deref().unwrap_or("")),
+                version: a.version.clone().unwrap_or_default().trim().to_string(),
+                publisher: a.publisher.clone().unwrap_or_default().trim().to_string(),
+                name: a.name.trim().to_string(),
+                id: a.id,
+                install_location: location,
+                icon_path,
+                leftovers: Vec::new(),
+            }
+        })
         .collect();
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(apps)
+}
+
+#[tauri::command]
+pub async fn list_installed_apps_quick() -> Result<Vec<InstalledAppInfo>, String> {
+    tauri::async_runtime::spawn_blocking(list_installed_apps_quick_sync)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn list_installed_apps_sync() -> Result<Vec<InstalledAppInfo>, String> {
+    let raw = dedupe_raw(read_raw_apps_cached(Duration::from_secs(90))?);
 
     let mut apps: Vec<InstalledAppInfo> = parallel_map(&raw, |a| {
         let location = a.location.clone().unwrap_or_default().trim_matches('"').to_string();

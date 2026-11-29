@@ -312,6 +312,7 @@ export function AppsView({
                       <span className="text-sm font-medium text-[var(--text-primary)]">
                         {item.name}
                       </span>
+                      {!item.impactUnknown && (
                       <span
                         className={`text-xs font-medium capitalize ${
                           item.impact === 'high'
@@ -323,6 +324,7 @@ export function AppsView({
                       >
                         {item.impact} impact
                       </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--text-muted)] truncate">
                       {item.publisher} ({item.mechanism})

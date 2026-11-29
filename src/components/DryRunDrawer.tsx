@@ -42,10 +42,15 @@ interface DryRunDrawerProps {
   results: ActionExecutionItem[] | null;
   onRunAction: (asDryRun: boolean) => void;
   onClose: () => void;
+  /** Offer a tick to stop asking for this kind of action (shown at the bottom of the review). */
+  skipAskLabel?: string;
+  onSkipAsk?: () => void;
 }
 
 export function DryRunDrawer({
   open,
+  skipAskLabel,
+  onSkipAsk,
   executing,
   cleanTargets,
   purgeProjects,
@@ -334,6 +339,16 @@ export function DryRunDrawer({
             {results ? 'Done' : 'Cancel'}
           </button>
 
+          {!results && totalActions > 0 && skipAskLabel && onSkipAsk && (
+            <button
+              type="button"
+              onClick={onSkipAsk}
+              className="text-[11px] text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text-primary)] text-left"
+            >
+              {skipAskLabel}
+            </button>
+          )}
+
           {!results && totalActions > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -342,7 +357,7 @@ export function DryRunDrawer({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-full glass-panel glass-panel-hover text-[var(--text-primary)] disabled:opacity-50 whitespace-nowrap"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-safe)]" />
-                {executing ? 'Checking...' : 'Test safely'}
+                {executing ? 'Checking...' : 'Preview only'}
               </button>
               <button
                 onClick={() => onRunAction(false)}
@@ -350,7 +365,7 @@ export function DryRunDrawer({
                 className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
-                {executing ? 'Running...' : 'Clean & apply now'}
+                {executing ? 'Running...' : 'Apply now'}
               </button>
             </div>
           )}

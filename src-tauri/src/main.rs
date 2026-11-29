@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use sysinfo::{
     CpuRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate,
-    RefreshKind, System,
+    RefreshKind, System, UpdateKind,
 };
 mod cleaner;
 mod files;
@@ -79,6 +79,8 @@ struct ProcessMetric {
     cpu_pct: f32,
     mem_mb: u64,
     command: String,
+    /// Full path of the program file, used to show its icon (empty for protected system processes).
+    exe_path: String,
 }
 
 #[derive(Serialize)]
@@ -582,7 +584,10 @@ fn get_system_telemetry(state: tauri::State<TelemetryState>) -> TelemetrySnapsho
     sys.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_cpu().with_memory(),
+        ProcessRefreshKind::nothing()
+            .with_cpu()
+            .with_memory()
+            .with_exe(UpdateKind::OnlyIfNotSet),
     );
 
     let cores: Vec<CpuCoreMetric> = sys
@@ -608,10 +613,13 @@ fn get_system_telemetry(state: tauri::State<TelemetryState>) -> TelemetrySnapsho
     let free_mem = total_mem.saturating_sub(used_mem);
     let swap_used = sys.used_swap();
 
-    // Pick top 15 processes by memory using lightweight ProcessMetric structs
-    let mut top_procs: Vec<ProcessMetric> = sys
-        .processes()
-        .iter()
+    // Rank cheap references first and only build owned records (strings) for the 15 that are shown,
+    // instead of allocating one for every process on the PC on every refresh.
+    let mut ranked: Vec<_> = sys.processes().iter().collect();
+    ranked.sort_unstable_by(|a, b| b.1.memory().cmp(&a.1.memory()));
+    ranked.truncate(15);
+    let top_procs: Vec<ProcessMetric> = ranked
+        .into_iter()
         .map(|(pid, proc_info)| ProcessMetric {
             pid: pid.as_u32(),
             name: proc_info.name().to_string_lossy().to_string(),
@@ -619,10 +627,12 @@ fn get_system_telemetry(state: tauri::State<TelemetryState>) -> TelemetrySnapsho
             cpu_pct: proc_info.cpu_usage(),
             mem_mb: proc_info.memory() / (1024 * 1024),
             command: String::new(),
+            exe_path: proc_info
+                .exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default(),
         })
         .collect();
-    top_procs.sort_by(|a, b| b.mem_mb.cmp(&a.mem_mb));
-    top_procs.truncate(15);
 
     drop(sys);
 
@@ -959,6 +969,7 @@ fn main() {
             run_windows_optimize,
             run_winget_upgrade,
             native::list_installed_apps,
+            native::list_installed_apps_quick,
             native::uninstall_app,
             native::list_app_updates,
             native::list_startup_items,

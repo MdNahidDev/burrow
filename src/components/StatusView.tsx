@@ -24,6 +24,8 @@ import { PlanetOrb } from './PlanetOrb';
 interface StatusViewProps {
   os: OsTarget;
   telemetry: TelemetrySnapshot | null;
+  /** Loaded program icons, keyed `exe:<lowercase path>`. */
+  icons?: Record<string, string>;
   loading: boolean;
   polling: boolean;
   onTogglePolling: () => void;
@@ -107,6 +109,7 @@ function RadialRing({ pct, color, size = 36 }: { pct: number; color: string; siz
 export function StatusView({
   os,
   telemetry,
+  icons,
   loading,
   polling,
   onTogglePolling,
@@ -690,7 +693,11 @@ export function StatusView({
               className="px-5 py-2.5 grid grid-cols-[minmax(0,1fr)_68px_52px_48px_28px] sm:grid-cols-[minmax(0,1fr)_84px_118px_68px_28px] items-center gap-2 sm:gap-3 hover:bg-[var(--bg-surface-hover)] transition-colors text-xs"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <AppBadge name={proc.name} size="sm" />
+                <AppBadge
+                  name={proc.name}
+                  size="sm"
+                  iconUrl={proc.exePath ? icons?.[`exe:${proc.exePath.toLowerCase()}`] || undefined : undefined}
+                />
                 <div className="min-w-0 flex items-baseline gap-2">
                   <span className="font-medium text-[var(--text-primary)] truncate">
                     {proc.name}

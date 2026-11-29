@@ -185,9 +185,11 @@ export function OptimizeView({
                     <span className="text-xs text-[var(--text-muted)]">
                       {item.mechanism}
                     </span>
-                    <span className={`text-xs font-medium capitalize ${impactClass(item.impact)}`}>
-                      {item.impact} impact
-                    </span>
+                    {!item.impactUnknown && (
+                      <span className={`text-xs font-medium capitalize ${impactClass(item.impact)}`}>
+                        {item.impact} impact
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-[var(--text-muted)] truncate">
                     {item.publisher} ({item.path})
