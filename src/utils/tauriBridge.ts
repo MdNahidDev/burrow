@@ -68,6 +68,27 @@ export interface NativeDriveHealth {
   writeErrorsTotal: number | null;
 }
 
+
+export interface NativeBatteryHealth {
+  instanceName: string;
+  deviceName: string;
+  manufacturerName: string;
+  chemistry: string;
+  designedCapacityMwh: number | null;
+  fullChargeCapacityMwh: number | null;
+  remainingCapacityMwh: number | null;
+  designedVoltageMv: number | null;
+  voltageMv: number | null;
+  cycleCount: number | null;
+  charging: boolean | null;
+  discharging: boolean | null;
+  powerOnline: boolean | null;
+  healthPercent: number | null;
+  wearPercent: number | null;
+}
+
+export const getBatteryHealthTauri = () => invokeTauri<NativeBatteryHealth[]>('get_battery_health');
+
 export const getDriveHealthTauri = () => invokeTauri<NativeDriveHealth[]>('get_drive_health');
 
 export async function scanWindowsTargetsTauri(targets: CleanTargetInput[]): Promise<CleanScanResult[]> {
