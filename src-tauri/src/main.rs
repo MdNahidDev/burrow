@@ -176,6 +176,130 @@ struct BatteryMetric {
     charging: bool,
 }
 
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatteryHealthRaw {
+    instance_name: String,
+    device_name: String,
+    manufacturer_name: String,
+    chemistry: String,
+    designed_capacity_mwh: Option<u64>,
+    full_charge_capacity_mwh: Option<u64>,
+    remaining_capacity_mwh: Option<u64>,
+    designed_voltage_mv: Option<u64>,
+    voltage_mv: Option<u64>,
+    cycle_count: Option<u64>,
+    charging: Option<bool>,
+    discharging: Option<bool>,
+    power_online: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatteryHealthMetric {
+    instance_name: String,
+    device_name: String,
+    manufacturer_name: String,
+    chemistry: String,
+    designed_capacity_mwh: Option<u64>,
+    full_charge_capacity_mwh: Option<u64>,
+    remaining_capacity_mwh: Option<u64>,
+    designed_voltage_mv: Option<u64>,
+    voltage_mv: Option<u64>,
+    cycle_count: Option<u64>,
+    charging: Option<bool>,
+    discharging: Option<bool>,
+    power_online: Option<bool>,
+    health_percent: Option<f64>,
+    wear_percent: Option<f64>,
+}
+
+fn battery_capacity_health(designed: Option<u64>, full: Option<u64>) -> Option<f64> {
+    let design = designed? as f64;
+    let full = full? as f64;
+    if design <= 0.0 || full <= 0.0 {
+        return None;
+    }
+    Some(((full / design) * 100.0).clamp(0.0, 100.0))
+}
+
+/// Battery design/full-charge capacity can be unavailable on some firmware or PCs.
+#[tauri::command]
+async fn get_battery_health() -> Result<Vec<BatteryHealthMetric>, String> {
+    #[cfg(windows)]
+    {
+        return tauri::async_runtime::spawn_blocking(|| {
+            let script = r#"
+$ErrorActionPreference = 'Stop'
+$staticItems = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue)
+$fullItems = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue)
+$statusItems = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue)
+$cycleItems = @(Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue)
+$items = @($staticItems | ForEach-Object {
+    $static = $_
+    $full = $fullItems | Where-Object { $_.InstanceName -eq $static.InstanceName } | Select-Object -First 1
+    $status = $statusItems | Where-Object { $_.InstanceName -eq $static.InstanceName } | Select-Object -First 1
+    $cycles = $cycleItems | Where-Object { $_.InstanceName -eq $static.InstanceName } | Select-Object -First 1
+    [PSCustomObject]@{
+        instanceName = [string]$static.InstanceName
+        deviceName = [string]$static.DeviceName
+        manufacturerName = [string]$static.ManufacturerName
+        chemistry = [string]$static.Chemistry
+        designedCapacityMwh = if ($null -ne $static.DesignedCapacity -and [UInt64]$static.DesignedCapacity -gt 0) { [UInt64]$static.DesignedCapacity } else { $null }
+        fullChargeCapacityMwh = if ($null -ne $full -and $null -ne $full.FullChargedCapacity -and [UInt64]$full.FullChargedCapacity -gt 0) { [UInt64]$full.FullChargedCapacity } else { $null }
+        remainingCapacityMwh = if ($null -ne $status -and $null -ne $status.RemainingCapacity) { [UInt64]$status.RemainingCapacity } else { $null }
+        designedVoltageMv = if ($null -ne $static.DesignedVoltage -and [UInt64]$static.DesignedVoltage -gt 0) { [UInt64]$static.DesignedVoltage } else { $null }
+        voltageMv = if ($null -ne $status -and $null -ne $status.Voltage) { [UInt64]$status.Voltage } else { $null }
+        cycleCount = if ($null -ne $cycles -and $null -ne $cycles.CycleCount) { [UInt64]$cycles.CycleCount } else { $null }
+        charging = if ($null -ne $status -and $null -ne $status.Charging) { [bool]$status.Charging } else { $null }
+        discharging = if ($null -ne $status -and $null -ne $status.Discharging) { [bool]$status.Discharging } else { $null }
+        powerOnline = if ($null -ne $status -and $null -ne $status.PowerOnline) { [bool]$status.PowerOnline } else { $null }
+    }
+})
+ConvertTo-Json -InputObject $items -Depth 4 -Compress
+"#;
+            let output = native::run_powershell(script, &[])?;
+            let trimmed = output.trim();
+            if trimmed.is_empty() || trimmed == "null" {
+                return Ok(Vec::new());
+            }
+            let raw = serde_json::from_str::<Vec<BatteryHealthRaw>>(trimmed)
+                .map_err(|e| format!("Could not parse Windows battery health data: {}", e))?;
+            Ok(raw.into_iter().map(|battery| {
+                let health_percent = battery_capacity_health(
+                    battery.designed_capacity_mwh,
+                    battery.full_charge_capacity_mwh,
+                );
+                let wear_percent = health_percent.map(|health| (100.0 - health).max(0.0));
+                BatteryHealthMetric {
+                    instance_name: battery.instance_name,
+                    device_name: battery.device_name,
+                    manufacturer_name: battery.manufacturer_name,
+                    chemistry: battery.chemistry,
+                    designed_capacity_mwh: battery.designed_capacity_mwh,
+                    full_charge_capacity_mwh: battery.full_charge_capacity_mwh,
+                    remaining_capacity_mwh: battery.remaining_capacity_mwh,
+                    designed_voltage_mv: battery.designed_voltage_mv,
+                    voltage_mv: battery.voltage_mv,
+                    cycle_count: battery.cycle_count,
+                    charging: battery.charging,
+                    discharging: battery.discharging,
+                    power_online: battery.power_online,
+                    health_percent,
+                    wear_percent,
+                }
+            }).collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Battery health monitoring is currently supported on Windows only.".to_string())
+    }
+}
+
 #[cfg(windows)]
 #[repr(C)]
 struct SystemPowerStatus {
@@ -1029,6 +1153,7 @@ fn main() {
         .manage(TelemetryState::new())
         .invoke_handler(tauri::generate_handler![
             get_system_telemetry,
+            get_battery_health,
             get_drive_health,
             scan_windows_targets,
             clean_windows_targets,
