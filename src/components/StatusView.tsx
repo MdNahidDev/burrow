@@ -1,4 +1,4 @@
-import { getDriveHealthTauri, isTauriRuntime, type NativeDriveHealth } from '../utils/tauriBridge';
+import { getBatteryHealthTauri, getDriveHealthTauri, isTauriRuntime, type NativeBatteryHealth, type NativeDriveHealth } from '../utils/tauriBridge';
 import {
   Activity,
   ArrowUpDown,
@@ -126,6 +126,18 @@ export function StatusView({
   const [driveHealthLoading, setDriveHealthLoading] = useState(false);
   const [driveHealthError, setDriveHealthError] = useState<string | null>(null);
   const [driveHealthExpanded, setDriveHealthExpanded] = useState(false);
+  const [batteryHealth, setBatteryHealth] = useState<NativeBatteryHealth[]>([]);
+  const [batteryHealthLoading, setBatteryHealthLoading] = useState(false);
+  const [batteryHealthError, setBatteryHealthError] = useState<string | null>(null);
+  const refreshBatteryHealth = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    setBatteryHealthLoading(true);
+    setBatteryHealthError(null);
+    try { setBatteryHealth(await getBatteryHealthTauri()); }
+    catch (err) { setBatteryHealthError(err instanceof Error ? err.message : String(err)); }
+    finally { setBatteryHealthLoading(false); }
+  }, []);
+
   const refreshDriveHealth = useCallback(async () => {
     if (!isTauriRuntime()) return;
     setDriveHealthLoading(true);
@@ -149,8 +161,11 @@ export function StatusView({
   });
 
   useEffect(() => {
-    if (isTauriRuntime()) void refreshDriveHealth();
-  }, [refreshDriveHealth]);
+    if (isTauriRuntime()) {
+      void refreshDriveHealth();
+      void refreshBatteryHealth();
+    }
+  }, [refreshDriveHealth, refreshBatteryHealth]);
 
   useEffect(() => {
     if (!telemetry) return;
@@ -509,7 +524,7 @@ export function StatusView({
                 {battery && <span className="text-sm text-[var(--text-secondary)]">%</span>}
               </div>
               <div className="mt-1 text-xs text-[var(--text-secondary)]">
-                {battery ? (battery.acOnline ? 'AC plugged in' : 'Running on battery') : 'Plugged into mains power'}
+                {battery ? (battery.acOnline ? 'AC plugged in' : 'Running on battery') : 'Battery not detected'}
               </div>
             </div>
             {battery && (
@@ -632,6 +647,57 @@ export function StatusView({
           </div>
         </button>
       </div>
+
+      {live && (
+        <section className="rounded-2xl glass-panel overflow-hidden">
+          <div className="px-5 py-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                <BatteryCharging className="w-4 h-4 text-[var(--status-info)]" /> Battery health
+              </div>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">Long-term battery condition from Windows firmware data, separate from the current charge level above.</p>
+            </div>
+            <button type="button" onClick={() => void refreshBatteryHealth()} disabled={batteryHealthLoading} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-panel glass-panel-hover text-xs text-[var(--text-secondary)] disabled:opacity-50">
+              <RefreshCw className={`w-3 h-3 ${batteryHealthLoading ? 'animate-spin' : ''}`} /> Refresh
+            </button>
+          </div>
+          {batteryHealthError ? (
+            <div className="px-5 pb-4 text-xs text-[var(--status-warn)]">{batteryHealthError}</div>
+          ) : batteryHealthLoading && batteryHealth.length === 0 ? (
+            <div className="px-5 pb-4 text-xs text-[var(--text-muted)]">Reading battery firmware information…</div>
+          ) : batteryHealth.length === 0 ? (
+            <div className="px-5 pb-4 text-xs text-[var(--text-muted)]">No battery health information was exposed by Windows on this device. This is normal for desktop PCs and some laptop firmware.</div>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {batteryHealth.map((item, index) => (
+                <div key={item.instanceName || `battery-${index}`} className="px-5 py-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-[var(--text-primary)]">{item.deviceName || `Battery ${index + 1}`}</div>
+                      <div className="mt-0.5 text-xs text-[var(--text-muted)]">{[item.manufacturerName, item.chemistry].filter(Boolean).join(' · ') || 'Battery identification unavailable'}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-lg font-semibold tabular-nums text-[var(--text-primary)]">{item.healthPercent == null ? '—' : `${item.healthPercent.toFixed(0)}%`}</div>
+                      <div className="text-[11px] text-[var(--text-muted)]">Capacity health</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div><div className="text-[var(--text-muted)]">Design capacity</div><div className="mt-1 font-medium tabular-nums text-[var(--text-primary)]">{item.designedCapacityMwh == null ? '—' : `${(item.designedCapacityMwh / 1000).toFixed(1)} Wh`}</div></div>
+                    <div><div className="text-[var(--text-muted)]">Full charge</div><div className="mt-1 font-medium tabular-nums text-[var(--text-primary)]">{item.fullChargeCapacityMwh == null ? '—' : `${(item.fullChargeCapacityMwh / 1000).toFixed(1)} Wh`}</div></div>
+                    <div><div className="text-[var(--text-muted)]">Estimated wear</div><div className="mt-1 font-medium tabular-nums text-[var(--text-primary)]">{item.wearPercent == null ? '—' : `${item.wearPercent.toFixed(0)}%`}</div></div>
+                    <div><div className="text-[var(--text-muted)]">Cycle count</div><div className="mt-1 font-medium tabular-nums text-[var(--text-primary)]">{item.cycleCount == null ? '—' : item.cycleCount.toLocaleString()}</div></div>
+                  </div>
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-[var(--text-muted)] tabular-nums">
+                    <span>Current remaining: {item.remainingCapacityMwh == null ? '—' : `${(item.remainingCapacityMwh / 1000).toFixed(1)} Wh`}</span>
+                    <span>Voltage: {item.voltageMv == null ? '—' : `${(item.voltageMv / 1000).toFixed(2)} V`}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="px-5 pb-4 text-[11px] text-[var(--text-muted)]">Health = full-charge capacity ÷ design capacity. Values are estimates based on battery-reported data, not a laboratory measurement.</div>
+        </section>
+      )}
 
       {live && (
         <section className="rounded-2xl glass-panel overflow-hidden">
