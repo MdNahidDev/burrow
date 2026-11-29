@@ -55,6 +55,7 @@ export function AppsView({
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [inspectedAppId, setInspectedAppId] = useState<string | null>(null);
+  const [removingStoreAppId, setRemovingStoreAppId] = useState<string | null>(null);
 
   const totalAppFootprint = (app: InstalledApp) =>
     app.leftovers.reduce((sum, l) => sum + l.sizeBytes, 0);
@@ -78,6 +79,11 @@ export function AppsView({
       return (totalAppFootprint(a) - totalAppFootprint(b)) * dir;
     });
   }, [apps, tab, query, sortBy, sortDesc]);
+
+  const filteredStoreApps = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return storeApps.filter((app) => !q || `${app.name} ${app.publisher}`.toLowerCase().includes(q));
+  }, [storeApps, query]);
 
   const filteredStartup = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -145,8 +151,8 @@ export function AppsView({
           </div>
 
           <button
-            onClick={onRefresh}
-            aria-label="Refresh app inventory"
+            onClick={tab === 'store' ? onRefreshStoreApps : onRefresh}
+            aria-label={tab === 'store' ? 'Refresh Microsoft Store apps' : 'Refresh app inventory'}
             className="p-2 rounded-full glass-panel glass-panel-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
             <RefreshCw className="w-3.5 h-3.5" />
@@ -215,7 +221,7 @@ export function AppsView({
       <div className="flex items-center justify-between px-1 text-xs">
         <div className="flex items-baseline gap-3">
           <span className="font-semibold text-[var(--text-primary)]">
-            {tab === 'uninstall' ? 'Installed Apps' : tab === 'updates' ? 'Available Updates' : 'Startup Apps'}
+            {tab === 'uninstall' ? 'Installed Apps' : tab === 'updates' ? 'Available Updates' : tab === 'store' ? 'Microsoft Store apps' : 'Startup Apps'}
           </span>
           <span className="text-[var(--text-muted)] tabular-nums">
             {tab === 'startup'
@@ -242,24 +248,21 @@ export function AppsView({
       </div>
 
       {/* Main Spacious Glass List + Optional Leftover Drawer */}
-      <div className={inspectedApp && tab !== 'startup' ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start' : ''}>
+      <div className={inspectedApp && tab !== 'startup' && tab !== 'store' ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start' : ''}>
         {tab === 'store' ? (
           <div className="space-y-2">
-            <div className="flex items-center justify-between px-1 text-xs text-[var(--text-muted)]">
-              <span>Current Windows user only. Protected Windows components are excluded.</span>
-              <button onClick={onRefreshStoreApps} className="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)]"><RefreshCw className="w-3 h-3" /> Refresh</button>
-            </div>
-            {storeApps.filter((app) => !query.trim() || `${app.name} ${app.publisher}`.toLowerCase().includes(query.trim().toLowerCase())).map((app) => (
+            <div className="px-1 text-xs text-[var(--text-muted)]">Current Windows user only. Protected Windows components are excluded.</div>
+            {filteredStoreApps.map((app) => (
               <div key={app.packageFullName} className="px-4 py-3 rounded-xl flex items-center justify-between gap-4 hover:bg-[var(--bg-surface-hover)] border border-transparent">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-[var(--text-primary)] truncate">{app.name}</div>
                   <div className="mt-0.5 text-xs text-[var(--text-muted)] truncate">{app.publisher} · {app.version}</div>
                   <div className="mt-0.5 text-[11px] font-mono text-[var(--text-muted)] truncate">{app.packageFamilyName}</div>
                 </div>
-                <button type="button" onClick={() => onRemoveStoreApp(app)} className="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--status-danger)] border border-[var(--border-subtle)] hover:bg-[var(--bg-inset)]">Remove</button>
+                <button type="button" disabled={removingStoreAppId === app.packageFullName} onClick={async () => { setRemovingStoreAppId(app.packageFullName); try { await onRemoveStoreApp(app); } finally { setRemovingStoreAppId(null); } }} className="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--status-danger)] border border-[var(--border-subtle)] hover:bg-[var(--bg-inset)] disabled:opacity-50">{removingStoreAppId === app.packageFullName ? 'Removing…' : 'Remove'}</button>
               </div>
             ))}
-            {storeApps.length === 0 && <div className="py-12 text-center text-xs text-[var(--text-muted)]">No removable Microsoft Store apps found, or inventory has not loaded yet.</div>}
+            {filteredStoreApps.length === 0 && <div className="py-12 text-center text-xs text-[var(--text-muted)]">{storeApps.length === 0 ? 'No removable Microsoft Store apps found, or inventory has not loaded yet.' : 'No Store apps match your search.'}</div>}
           </div>
         ) : tab !== 'startup' ? (
           <div className="space-y-1">
