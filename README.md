@@ -35,7 +35,8 @@ rules (`*` / `?` wildcards). Always use Dry-run first.
   when Windows and the device firmware expose them. Battery health is calculated from full-charge
   capacity divided by design capacity; it is not a laboratory measurement. Unsupported values stay blank.
 - Store app removal is scoped to the current Windows user. Burrow does not use `-AllUsers` or remove
-  provisioned packages, and protected Windows components/framework packages are excluded.
+  provisioned packages; framework packages, packages marked `NonRemovable`, and protected Windows
+  components (including Microsoft Store) are excluded.
 - Some items (Windows Update cache, system startup items) need **Run as administrator**.
 
 ## New in this version
