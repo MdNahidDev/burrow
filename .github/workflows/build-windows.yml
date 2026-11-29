@@ -2,6 +2,7 @@ name: Build Windows app
 on:
   workflow_dispatch:
   push:
+    branches: ['feature/windows-health-and-appx']
     tags: ['v*']
 permissions:
   contents: read
@@ -14,6 +15,8 @@ jobs:
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
       - run: npm install
+      - name: TypeScript checks
+        run: npm run lint
       - name: Rust tests (report only)
         run: cargo test --manifest-path src-tauri/Cargo.toml
         continue-on-error: true
