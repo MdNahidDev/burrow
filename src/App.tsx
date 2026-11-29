@@ -289,6 +289,10 @@ export default function App() {
     }
   }, [native, activeTab, appsLoaded, refreshNativeApps]);
 
+  useEffect(() => {
+    if (native && activeTab === 'apps') refreshStoreApps();
+  }, [native, activeTab, refreshStoreApps]);
+
   // Sample Windows telemetry completely offline (native Rust sysinfo in Tauri or local Windows profile)
   const sampleTelemetry = useCallback(async () => {
     if (!isTauriRuntime()) {
