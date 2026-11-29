@@ -235,7 +235,7 @@ export default function App() {
     catch (err) { showToast(err instanceof Error ? err.message : 'Could not read Microsoft Store apps.'); }
   }, [showToast]);
   const handleRemoveStoreApp = useCallback(async (app: NativeStoreApp) => {
-    if (!window.confirm(`Remove ${app.name} for this Windows user? This does not remove it from other Windows accounts.`)) return;
+    if (!window.confirm(`Remove ${app.name} for this Windows user? This may remove its local app data. Other Windows accounts are not affected.`)) return;
     try {
       await removeStoreAppTauri(app.packageFullName);
       showToast(`${app.name} was removed for this Windows user.`);
