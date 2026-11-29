@@ -41,7 +41,7 @@ $ErrorActionPreference = 'Stop'
 $items = @(Get-AppxPackage | Where-Object {
     -not $_.IsFramework -and
     -not $_.IsResourcePackage -and
-    $_.SignatureKind -ne 'System'
+    -not $_.NonRemovable
 } | ForEach-Object {
     [PSCustomObject]@{
         packageFullName = [string]$_.PackageFullName
@@ -94,7 +94,7 @@ pub async fn remove_store_app(package_full_name: String) -> Result<String, Strin
 $ErrorActionPreference = 'Stop'
 $target = Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{encoded}' }} | Select-Object -First 1
 if ($null -eq $target) {{ throw 'This app is no longer installed for the current Windows user.' }}
-if ($target.IsFramework -or $target.NonRemovable -or $target.SignatureKind -eq 'System') {{
+if ($target.IsFramework -or $target.IsResourcePackage -or $target.NonRemovable) {{
     throw 'Windows has marked this package as protected. Burrow will not remove it.'
 }}
 $blocked = @({blocked})
@@ -124,6 +124,7 @@ mod tests {
     #[test]
     fn protects_windows_components() {
         assert!(is_blocked_name("Microsoft.WindowsStore"));
+        assert!(is_blocked_name("Microsoft.WindowsStore_1234"));
         assert!(is_blocked_name("Microsoft.VCLibs.140.00"));
         assert!(!is_blocked_name("Microsoft.WindowsCamera"));
     }
