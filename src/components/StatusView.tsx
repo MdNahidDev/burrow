@@ -308,7 +308,12 @@ export function StatusView({
   // In the installed app, show only what Windows really reports.
   const live = isTauriRuntime();
   const battery = telemetry.battery ?? null;
-  const driveTemperature = driveHealth.find((drive) => drive.temperatureCelsius != null)?.temperatureCelsius ?? null;
+  const driveTemperatures = driveHealth
+    .map((drive) => drive.temperatureCelsius)
+    .filter((temperature): temperature is number => temperature != null);
+  const driveTemperature = driveTemperatures.length > 0
+    ? driveTemperatures.reduce((sum, temperature) => sum + temperature, 0) / driveTemperatures.length
+    : null;
   const coreSlice = telemetry.cores.slice(0, 4);
 
   return (
@@ -615,7 +620,7 @@ export function StatusView({
               {cardEightMode === 'thermal' ? 'Thermal' : 'Disk Activity'}
             </span>
             <span className="px-2 py-0.5 rounded-md bg-[var(--bg-inset)] border border-[var(--glass-border)] text-[11px] text-[var(--text-secondary)]">
-              {live ? (cardEightMode === 'thermal' ? driveTemperature == null ? 'No sensor' : 'Drive sensor' : 'Not measured') : cardEightMode === 'thermal' ? 'Normal' : '0 ms'}
+              {live ? (cardEightMode === 'thermal' ? driveTemperature == null ? 'No sensor' : 'Drive avg' : 'Not measured') : cardEightMode === 'thermal' ? 'Normal' : '0 ms'}
             </span>
           </div>
 
@@ -624,7 +629,7 @@ export function StatusView({
               <span className="text-3xl font-semibold tabular-nums text-[var(--text-primary)]">
                 {live ? (driveTemperature == null ? '—' : `${Math.round(driveTemperature)}°`) : `${thermalTemp}°`}
               </span>
-              {live ? (driveTemperature != null && <span className="text-xs font-medium text-[var(--status-safe)]">Drive</span>) : <span className="text-xs font-medium text-[var(--status-safe)]">System</span>}
+              {live ? (driveTemperature != null && <span className="text-xs font-medium text-[var(--status-safe)]">Drive avg</span>) : <span className="text-xs font-medium text-[var(--status-safe)]">System</span>}
             </div>
           ) : (
             <div className="flex items-baseline gap-0.5 my-1">
@@ -642,7 +647,7 @@ export function StatusView({
             />
             <div className="text-[11px] text-[var(--text-muted)]">
               {cardEightMode === 'thermal'
-                ? live ? (driveTemperature == null ? 'No drive temperature sensor reported' : 'Live physical-drive temperature') : 'Click to view disk activity'
+                ? live ? (driveTemperature == null ? 'No drive temperature sensor reported' : 'Average physical-drive temperature') : 'Click to view disk activity'
                 : live ? 'Disk activity sensor not available' : 'Read 1.4 MB/s / Write 4.2 MB/s'}
             </div>
           </div>
