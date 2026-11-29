@@ -334,11 +334,12 @@ fn dedupe_raw(raw: Vec<RawApp>) -> Vec<RawApp> {
 fn list_installed_apps_quick_sync() -> Result<Vec<InstalledAppInfo>, String> {
     let fresh = read_raw_apps()?;
     *RAW_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fresh.clone()));
+    let shortcuts = crate::files::start_menu_shortcuts();
     let mut apps: Vec<InstalledAppInfo> = dedupe_raw(fresh)
         .into_iter()
         .map(|a| {
             let location = a.location.clone().unwrap_or_default().trim_matches('"').to_string();
-            let icon_path = crate::files::pick_icon_path(a.icon.as_deref().unwrap_or(""), &location, &a.name)
+            let icon_path = crate::files::pick_icon_path(a.icon.as_deref().unwrap_or(""), &location, &a.name, &shortcuts)
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default();
             InstalledAppInfo {
@@ -367,6 +368,7 @@ pub async fn list_installed_apps_quick() -> Result<Vec<InstalledAppInfo>, String
 
 fn list_installed_apps_sync() -> Result<Vec<InstalledAppInfo>, String> {
     let raw = dedupe_raw(read_raw_apps_cached(Duration::from_secs(90))?);
+    let shortcuts = crate::files::start_menu_shortcuts();
 
     let mut apps: Vec<InstalledAppInfo> = parallel_map(&raw, |a| {
         let location = a.location.clone().unwrap_or_default().trim_matches('"').to_string();
@@ -401,7 +403,7 @@ fn list_installed_apps_sync() -> Result<Vec<InstalledAppInfo>, String> {
             });
         }
 
-        let icon_path = crate::files::pick_icon_path(a.icon.as_deref().unwrap_or(""), &location, &a.name)
+        let icon_path = crate::files::pick_icon_path(a.icon.as_deref().unwrap_or(""), &location, &a.name, &shortcuts)
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
 

@@ -224,8 +224,10 @@ export default function App() {
   const nativeAppsRef = useRef<NativeApp[]>([]);
   const nativeUpdatesRef = useRef<NativeUpdate[]>([]);
 
+  const appsLoadingRef = useRef(false);
   const refreshNativeApps = useCallback(async () => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || appsLoadingRef.current) return;
+    appsLoadingRef.current = true;
     const apply = () => setAppsList(appsFromNative(nativeAppsRef.current, nativeUpdatesRef.current));
     try {
       // 1. Names and icon files first: the list and its icons appear almost at once.
@@ -251,8 +253,18 @@ export default function App() {
       apply();
     } catch (err) {
       showToast(typeof err === 'string' ? err : err instanceof Error ? err.message : 'Could not read the installed programs.');
+    } finally {
+      appsLoadingRef.current = false;
     }
   }, [showToast]);
+
+  // Prepare the Apps list and its icons in the background shortly after launch,
+  // so it is already there when the Apps tab is opened.
+  useEffect(() => {
+    if (!native || appsLoaded) return;
+    const t = window.setTimeout(() => refreshNativeApps(), 2500);
+    return () => window.clearTimeout(t);
+  }, [native, appsLoaded, refreshNativeApps]);
 
   useEffect(() => {
     if (native && activeTab === 'apps' && !appsLoaded) {
@@ -423,6 +435,15 @@ export default function App() {
       return next;
     });
   const [runScope, setRunScope] = useState<RunSection[]>(ALL_SECTIONS);
+  // Items unticked inside the review screen (keys like `clean:<id>`); cleared every time it opens.
+  const [excludedRun, setExcludedRun] = useState<Set<string>>(new Set());
+  const toggleExcluded = (key: string) =>
+    setExcludedRun((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   // Only the actions of the section whose button was pressed are shown and run.
   const stagedCleanTargets = useMemo(() => (runScope.includes('clean') ? allStagedCleanTargets : []), [runScope, allStagedCleanTargets]);
@@ -443,6 +464,7 @@ export default function App() {
     };
     const involved = scope.filter((sec) => staged[sec] > 0);
     setRunScope(scope);
+    setExcludedRun(new Set());
     if (involved.length > 0 && involved.every((sec) => !confirmSections[sec])) {
       setActionResults(null);
       setDrawerOpen(false);
@@ -487,11 +509,11 @@ export default function App() {
     fresh.forEach((w) => requestedIcons.current.add(w.id));
     if (fresh.length === 0) return;
     const chunks: { id: string; path: string }[][] = [];
-    for (let i = 0; i < fresh.length; i += 24) chunks.push(fresh.slice(i, i + 24));
+    for (let i = 0; i < fresh.length; i += 16) chunks.push(fresh.slice(i, i + 16));
     let next = 0;
-    // three batches at a time, so a long list does not wait in a single queue
+    // four small batches at a time: the first icons show quickly and a long list does not queue up
     await Promise.all(
-      [0, 1, 2].map(async () => {
+      [0, 1, 2, 3].map(async () => {
         while (next < chunks.length) {
           const chunk = chunks[next++];
           try {
@@ -577,12 +599,14 @@ export default function App() {
     executingRef.current = true;
     setExecutingActions(true);
     // Use the scope passed in (not state), so a direct run never picks up other sections' items.
-    const stagedCleanTargets = scope.includes('clean') ? allStagedCleanTargets : [];
-    const stagedPurgeProjects = scope.includes('clean') ? allStagedPurgeProjects : [];
-    const stagedUninstallApps = scope.includes('uninstall') ? allStagedUninstallApps : [];
-    const stagedUpgradeApps = scope.includes('updates') ? allStagedUpgradeApps : [];
-    const stagedOptimizeTasks = scope.includes('optimize') ? allStagedOptimizeTasks : [];
-    const stagedStartupChanges = scope.includes('startup') ? allStagedStartupChanges : [];
+    // Direct runs have nothing unticked; the review screen's unticked items are skipped.
+    const skip = direct ? new Set<string>() : excludedRun;
+    const stagedCleanTargets = scope.includes('clean') ? allStagedCleanTargets.filter((t) => !skip.has(`clean:${t.id}`)) : [];
+    const stagedPurgeProjects = scope.includes('clean') ? allStagedPurgeProjects.filter((p) => !skip.has(`purge:${p.id}`)) : [];
+    const stagedUninstallApps = scope.includes('uninstall') ? allStagedUninstallApps.filter((a) => !skip.has(`uninstall:${a.id}`)) : [];
+    const stagedUpgradeApps = scope.includes('updates') ? allStagedUpgradeApps.filter((a) => !skip.has(`update:${a.id}`)) : [];
+    const stagedOptimizeTasks = scope.includes('optimize') ? allStagedOptimizeTasks.filter((o) => !skip.has(`optimize:${o.id}`)) : [];
+    const stagedStartupChanges = scope.includes('startup') ? allStagedStartupChanges.filter((st) => !skip.has(`startup:${st.id}`)) : [];
     try {
       const report: ActionExecutionItem[] = [];
       const tauriAttached = isTauriRuntime();
@@ -1299,6 +1323,8 @@ export default function App() {
         optimizeTasks={allStagedOptimizeTasks}
         startupChanges={allStagedStartupChanges}
         results={actionResults}
+        excluded={excludedRun}
+        onToggleItem={toggleExcluded}
         onRunAction={(dry) => handleExecuteActions(dry, runScope)}
         skipAskLabel={
           runScope.length < ALL_SECTIONS.length

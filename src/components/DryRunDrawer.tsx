@@ -45,12 +45,62 @@ interface DryRunDrawerProps {
   /** Offer a tick to stop asking for this kind of action (shown at the bottom of the review). */
   skipAskLabel?: string;
   onSkipAsk?: () => void;
+  /** Items the person unticked in this screen (keys like `clean:<id>`); they are not run. */
+  excluded: Set<string>;
+  onToggleItem: (key: string) => void;
+}
+
+function QueueRow({
+  itemKey,
+  off,
+  onToggle,
+  title,
+  sub,
+  mono,
+  right,
+  rightTone,
+}: {
+  itemKey: string;
+  off: boolean;
+  onToggle: (key: string) => void;
+  title: string;
+  sub: string;
+  mono?: boolean;
+  right: string;
+  rightTone?: 'safe';
+}) {
+  return (
+    <label
+      className={`px-4 py-2.5 flex items-center justify-between gap-3 text-xs cursor-pointer hover:bg-[var(--bg-surface-hover)] transition-opacity ${
+        off ? 'opacity-50' : ''
+      }`}
+    >
+      <div className="min-w-0 flex items-center gap-3">
+        <input type="checkbox" checked={!off} onChange={() => onToggle(itemKey)} className="shrink-0" />
+        <div className="min-w-0">
+          <div className="font-medium text-[var(--text-primary)] truncate">{title}</div>
+          <div className={`text-[11px] text-[var(--text-muted)] truncate ${mono ? 'font-mono' : ''}`}>{sub}</div>
+        </div>
+      </div>
+      <span
+        className={`shrink-0 tabular-nums ${
+          rightTone === 'safe'
+            ? 'font-medium text-[var(--status-safe)]'
+            : 'font-semibold text-[var(--text-primary)]'
+        }`}
+      >
+        {right}
+      </span>
+    </label>
+  );
 }
 
 export function DryRunDrawer({
   open,
   skipAskLabel,
   onSkipAsk,
+  excluded,
+  onToggleItem,
   executing,
   cleanTargets,
   purgeProjects,
@@ -73,27 +123,29 @@ export function DryRunDrawer({
 
   if (!open) return null;
 
+  const off = (key: string) => excluded.has(key);
+  const rawTotal =
+    cleanTargets.length + purgeProjects.length + uninstallApps.length + upgradeApps.length + optimizeTasks.length + startupChanges.length;
+  const inCleanTargets = cleanTargets.filter((t) => !off(`clean:${t.id}`));
+  const inPurge = purgeProjects.filter((p) => !off(`purge:${p.id}`));
+  const inUninstall = uninstallApps.filter((a) => !off(`uninstall:${a.id}`));
+  const inUpgrade = upgradeApps.filter((a) => !off(`update:${a.id}`));
+  const inOptimize = optimizeTasks.filter((o) => !off(`optimize:${o.id}`));
+  const inStartup = startupChanges.filter((st) => !off(`startup:${st.id}`));
+
   const totalActions =
-    cleanTargets.length +
-    purgeProjects.length +
-    uninstallApps.length +
-    upgradeApps.length +
-    optimizeTasks.length +
-    startupChanges.length;
+    inCleanTargets.length + inPurge.length + inUninstall.length + inUpgrade.length + inOptimize.length + inStartup.length;
 
   const totalBytes =
-    cleanTargets.reduce((s, c) => s + c.sizeBytes, 0) +
-    purgeProjects.reduce((s, p) => s + p.sizeBytes, 0) +
-    uninstallApps.reduce(
-      (s, a) => s + a.leftovers.reduce((ls, l) => ls + l.sizeBytes, 0),
-      0,
-    );
+    inCleanTargets.reduce((s, c) => s + c.sizeBytes, 0) +
+    inPurge.reduce((s, p) => s + p.sizeBytes, 0) +
+    inUninstall.reduce((s, a) => s + a.leftovers.reduce((ls, l) => ls + l.sizeBytes, 0), 0);
 
   const requiresAdmin =
-    cleanTargets.some((c) => c.requiresAdmin) ||
-    optimizeTasks.some((o) => o.requiresAdmin) ||
-    startupChanges.some((s) => s.requiresAdmin) ||
-    uninstallApps.some((a) => a.leftovers.some((l) => l.requiresAdmin));
+    inCleanTargets.some((c) => c.requiresAdmin) ||
+    inOptimize.some((o) => o.requiresAdmin) ||
+    inStartup.some((st) => st.requiresAdmin) ||
+    inUninstall.some((a) => a.leftovers.some((l) => l.requiresAdmin));
 
   const resultReclaimed = results
     ? results.reduce((sum, item) => sum + item.bytes, 0)
@@ -117,7 +169,7 @@ export function DryRunDrawer({
             <p className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
               {results
                 ? `Completed ${results.length} action${results.length === 1 ? '' : 's'} (${formatBytes(resultReclaimed)})`
-                : `${totalActions} selected action${totalActions === 1 ? '' : 's'}${totalBytes > 0 ? ` (${formatBytes(totalBytes)} reclaimable)` : ''}`}
+                : `${totalActions} of ${rawTotal} selected${totalBytes > 0 ? ` (${formatBytes(totalBytes)} reclaimable)` : ''}`}
             </p>
           </div>
           <button
@@ -191,29 +243,70 @@ export function DryRunDrawer({
                 ))}
               </div>
             </div>
-          ) : totalActions === 0 ? (
+          ) : rawTotal === 0 ? (
             <div className="py-16 text-center text-xs text-[var(--text-muted)]">
               No actions selected yet. Choose items in Clean, Apps, or Optimize to run them here.
             </div>
           ) : (
             <>
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>Untick anything you do not want to run.</span>
+                <span className="flex gap-3">
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-[var(--text-primary)]"
+                    onClick={() => {
+                      const all: string[] = [
+                        ...cleanTargets.map((t) => `clean:${t.id}`),
+                        ...purgeProjects.map((p) => `purge:${p.id}`),
+                        ...uninstallApps.map((a) => `uninstall:${a.id}`),
+                        ...upgradeApps.map((a) => `update:${a.id}`),
+                        ...optimizeTasks.map((o) => `optimize:${o.id}`),
+                        ...startupChanges.map((st) => `startup:${st.id}`),
+                      ];
+                      all.filter((k) => off(k)).forEach(onToggleItem);
+                    }}
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-[var(--text-primary)]"
+                    onClick={() => {
+                      const all: string[] = [
+                        ...cleanTargets.map((t) => `clean:${t.id}`),
+                        ...purgeProjects.map((p) => `purge:${p.id}`),
+                        ...uninstallApps.map((a) => `uninstall:${a.id}`),
+                        ...upgradeApps.map((a) => `update:${a.id}`),
+                        ...optimizeTasks.map((o) => `optimize:${o.id}`),
+                        ...startupChanges.map((st) => `startup:${st.id}`),
+                      ];
+                      all.filter((k) => !off(k)).forEach(onToggleItem);
+                    }}
+                  >
+                    Select none
+                  </button>
+                </span>
+              </div>
+
               {cleanTargets.length > 0 && (
                 <section className="space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
                     <HardDrive className="w-3.5 h-3.5 text-[var(--status-safe)]" />
-                    Temp, caches & installers ({cleanTargets.length})
+                    Temp, caches & installers ({inCleanTargets.length}/{cleanTargets.length})
                   </div>
                   <div className="rounded-2xl glass-panel divide-y divide-[var(--border-subtle)] overflow-hidden">
                     {cleanTargets.map((t) => (
-                      <div key={t.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--text-primary)] truncate">{t.title}</div>
-                          <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">{t.path}</div>
-                        </div>
-                        <span className="font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
-                          {formatBytes(t.sizeBytes)}
-                        </span>
-                      </div>
+                      <QueueRow
+                        key={t.id}
+                        itemKey={`clean:${t.id}`}
+                        off={off(`clean:${t.id}`)}
+                        onToggle={onToggleItem}
+                        title={t.title}
+                        sub={t.displayPath ?? t.path}
+                        mono
+                        right={formatBytes(t.sizeBytes)}
+                      />
                     ))}
                   </div>
                 </section>
@@ -223,21 +316,20 @@ export function DryRunDrawer({
                 <section className="space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
                     <FolderX className="w-3.5 h-3.5 text-[var(--status-warn)]" />
-                    Build clutter ({purgeProjects.length})
+                    Build clutter ({inPurge.length}/{purgeProjects.length})
                   </div>
                   <div className="rounded-2xl glass-panel divide-y divide-[var(--border-subtle)] overflow-hidden">
                     {purgeProjects.map((p) => (
-                      <div key={p.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--text-primary)] truncate">
-                            {p.projectName} ({p.artifactType})
-                          </div>
-                          <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">{p.path}</div>
-                        </div>
-                        <span className="font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
-                          {formatBytes(p.sizeBytes)}
-                        </span>
-                      </div>
+                      <QueueRow
+                        key={p.id}
+                        itemKey={`purge:${p.id}`}
+                        off={off(`purge:${p.id}`)}
+                        onToggle={onToggleItem}
+                        title={`${p.projectName} (${p.artifactType})`}
+                        sub={p.path}
+                        mono
+                        right={formatBytes(p.sizeBytes)}
+                      />
                     ))}
                   </div>
                 </section>
@@ -247,25 +339,20 @@ export function DryRunDrawer({
                 <section className="space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
                     <Trash2 className="w-3.5 h-3.5 text-[var(--status-danger)]" />
-                    Apps to uninstall ({uninstallApps.length})
+                    Apps to uninstall ({inUninstall.length}/{uninstallApps.length})
                   </div>
                   <div className="rounded-2xl glass-panel divide-y divide-[var(--border-subtle)] overflow-hidden">
-                    {uninstallApps.map((app) => {
-                      const bytes = app.leftovers.reduce((s, l) => s + l.sizeBytes, 0);
-                      return (
-                        <div key={app.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                          <div className="min-w-0">
-                            <div className="font-medium text-[var(--text-primary)] truncate">{app.name}</div>
-                            <div className="text-[var(--text-muted)]">
-                              Removes app and {app.leftovers.length} leftover location{app.leftovers.length === 1 ? '' : 's'}
-                            </div>
-                          </div>
-                          <span className="font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
-                            {formatBytes(bytes)}
-                          </span>
-                        </div>
-                      );
-                    })}
+                    {uninstallApps.map((app) => (
+                      <QueueRow
+                        key={app.id}
+                        itemKey={`uninstall:${app.id}`}
+                        off={off(`uninstall:${app.id}`)}
+                        onToggle={onToggleItem}
+                        title={app.name}
+                        sub={`Removes app and ${app.leftovers.length} leftover location${app.leftovers.length === 1 ? '' : 's'}`}
+                        right={formatBytes(app.leftovers.reduce((s, l) => s + l.sizeBytes, 0))}
+                      />
+                    ))}
                   </div>
                 </section>
               )}
@@ -274,21 +361,20 @@ export function DryRunDrawer({
                 <section className="space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
                     <Sparkles className="w-3.5 h-3.5 text-[var(--status-safe)]" />
-                    App updates ({upgradeApps.length})
+                    App updates ({inUpgrade.length}/{upgradeApps.length})
                   </div>
                   <div className="rounded-2xl glass-panel divide-y divide-[var(--border-subtle)] overflow-hidden">
                     {upgradeApps.map((app) => (
-                      <div key={app.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--text-primary)] truncate">{app.name}</div>
-                          <div className="text-[var(--text-muted)]">
-                            {app.version} to {app.latestVersion}
-                          </div>
-                        </div>
-                        <span className="text-xs font-medium text-[var(--status-safe)] shrink-0">
-                          Ready
-                        </span>
-                      </div>
+                      <QueueRow
+                        key={app.id}
+                        itemKey={`update:${app.id}`}
+                        off={off(`update:${app.id}`)}
+                        onToggle={onToggleItem}
+                        title={app.name}
+                        sub={`${app.version} to ${app.latestVersion}`}
+                        right="Ready"
+                        rightTone="safe"
+                      />
                     ))}
                   </div>
                 </section>
@@ -298,30 +384,31 @@ export function DryRunDrawer({
                 <section className="space-y-2">
                   <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
                     <Zap className="w-3.5 h-3.5 text-[var(--status-info)]" />
-                    System tune-ups & startup ({optimizeTasks.length + startupChanges.length})
+                    System tune-ups & startup ({inOptimize.length + inStartup.length}/{optimizeTasks.length + startupChanges.length})
                   </div>
                   <div className="rounded-2xl glass-panel divide-y divide-[var(--border-subtle)] overflow-hidden">
                     {optimizeTasks.map((opt) => (
-                      <div key={opt.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--text-primary)] truncate">{opt.title}</div>
-                          <div className="text-[var(--text-muted)] truncate">{opt.description}</div>
-                        </div>
-                        <span className="text-xs font-medium text-[var(--status-safe)] shrink-0">
-                          {opt.estimatedGain}
-                        </span>
-                      </div>
+                      <QueueRow
+                        key={opt.id}
+                        itemKey={`optimize:${opt.id}`}
+                        off={off(`optimize:${opt.id}`)}
+                        onToggle={onToggleItem}
+                        title={opt.title}
+                        sub={opt.description}
+                        right={opt.estimatedGain}
+                        rightTone="safe"
+                      />
                     ))}
                     {startupChanges.map((st) => (
-                      <div key={st.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0">
-                          <div className="font-medium text-[var(--text-primary)] truncate">{st.name}</div>
-                          <div className="text-[var(--text-muted)]">{st.publisher}</div>
-                        </div>
-                        <span className="text-xs text-[var(--text-secondary)] shrink-0">
-                          {st.enabled ? 'Enable at sign-in' : 'Pause startup'}
-                        </span>
-                      </div>
+                      <QueueRow
+                        key={st.id}
+                        itemKey={`startup:${st.id}`}
+                        off={off(`startup:${st.id}`)}
+                        onToggle={onToggleItem}
+                        title={st.name}
+                        sub={st.publisher}
+                        right={st.enabled ? 'Enable at sign-in' : 'Pause startup'}
+                      />
                     ))}
                   </div>
                 </section>
@@ -339,7 +426,7 @@ export function DryRunDrawer({
             {results ? 'Done' : 'Cancel'}
           </button>
 
-          {!results && totalActions > 0 && skipAskLabel && onSkipAsk && (
+          {!results && rawTotal > 0 && skipAskLabel && onSkipAsk && (
             <button
               type="button"
               onClick={onSkipAsk}
@@ -349,11 +436,11 @@ export function DryRunDrawer({
             </button>
           )}
 
-          {!results && totalActions > 0 && (
+          {!results && rawTotal > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => onRunAction(true)}
-                disabled={executing}
+                disabled={executing || totalActions === 0}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-full glass-panel glass-panel-hover text-[var(--text-primary)] disabled:opacity-50 whitespace-nowrap"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-safe)]" />
@@ -361,7 +448,7 @@ export function DryRunDrawer({
               </button>
               <button
                 onClick={() => onRunAction(false)}
-                disabled={executing}
+                disabled={executing || totalActions === 0}
                 className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] hover:opacity-90 disabled:opacity-50 transition-opacity whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />

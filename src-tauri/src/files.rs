@@ -513,8 +513,53 @@ pub fn exe_from_command(cmd: &str) -> Option<PathBuf> {
     }
 }
 
+fn icon_key(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+}
+
+/// Start Menu shortcuts as (normalized name, path). Windows shows the right icon for any of them,
+/// including programs that have no icon file we can find (Store apps, MSI installs).
+pub fn start_menu_shortcuts() -> Vec<(String, PathBuf)> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for (var, tail) in [("ProgramData", "Microsoft\\Windows\\Start Menu\\Programs"), ("APPDATA", "Microsoft\\Windows\\Start Menu\\Programs")] {
+        if let Ok(v) = env::var(var) {
+            roots.push(tail.split('\\').fold(PathBuf::from(v), |acc, c| acc.join(c)));
+        }
+    }
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = roots.into_iter().map(|r| (r, 0)).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() && !ft.is_symlink() && depth < 3 {
+                stack.push((p, depth + 1));
+            } else if ft.is_file() && p.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
+                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                if !stem.to_lowercase().contains("uninstall") {
+                    out.push((icon_key(stem), p));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn shortcut_for<'a>(app_name: &str, shortcuts: &'a [(String, PathBuf)]) -> Option<&'a PathBuf> {
+    let k = icon_key(app_name);
+    if k.len() < 3 {
+        return None;
+    }
+    shortcuts
+        .iter()
+        .find(|(sk, _)| *sk == k)
+        .or_else(|| shortcuts.iter().find(|(sk, _)| sk.len() >= 4 && (k.starts_with(sk.as_str()) || sk.starts_with(k.as_str()))))
+        .map(|(_, p)| p)
+}
+
 /// Best file to take an icon from for an installed program.
-pub fn pick_icon_path(display_icon: &str, location: &str, app_name: &str) -> Option<PathBuf> {
+pub fn pick_icon_path(display_icon: &str, location: &str, app_name: &str, shortcuts: &[(String, PathBuf)]) -> Option<PathBuf> {
     let di = display_icon.trim();
     if !di.is_empty() {
         // "C:\path\app.exe",0  or  C:\path\app.exe,0
@@ -533,9 +578,9 @@ pub fn pick_icon_path(display_icon: &str, location: &str, app_name: &str) -> Opt
 
     let loc = PathBuf::from(expand_vars(location.trim().trim_matches('"')));
     if !loc.is_dir() {
-        return None;
+        return shortcut_for(app_name, shortcuts).cloned();
     }
-    let key = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+    let key = icon_key;
     let app_key = key(app_name);
     let mut exes: Vec<PathBuf> = fs::read_dir(&loc)
         .ok()?
@@ -549,12 +594,14 @@ pub fn pick_icon_path(display_icon: &str, location: &str, app_name: &str) -> Opt
         .collect();
     exes.sort();
     let stem_key = |p: &PathBuf| key(p.file_stem().and_then(|s| s.to_str()).unwrap_or(""));
+    // 1. a program file named like the app, 2. the app's Start Menu shortcut, 3. any program file
     exes.iter()
         .find(|p| {
             let k = stem_key(p);
             !k.is_empty() && (app_key.contains(&k) || k.contains(&app_key))
         })
         .cloned()
+        .or_else(|| shortcut_for(app_name, shortcuts).cloned())
         .or_else(|| exes.into_iter().next())
 }
 
@@ -887,13 +934,20 @@ mod tests {
         fs::write(dir.join("unins000.exe"), "x").unwrap();
         fs::write(dir.join("zoomish.exe"), "x").unwrap();
         fs::write(dir.join("helper.exe"), "x").unwrap();
-        let picked = pick_icon_path("", &dir.to_string_lossy(), "Zoomish 5.1").unwrap();
+        let picked = pick_icon_path("", &dir.to_string_lossy(), "Zoomish 5.1", &[]).unwrap();
         assert_eq!(picked.file_name().unwrap(), "zoomish.exe");
 
         // DisplayIcon with an index wins
-        let via_display = pick_icon_path(&format!("\"{}\",0", dir.join("helper.exe").display()), "", "Zoomish").unwrap();
+        let via_display = pick_icon_path(&format!("\"{}\",0", dir.join("helper.exe").display()), "", "Zoomish", &[]).unwrap();
         assert_eq!(via_display.file_name().unwrap(), "helper.exe");
-        assert!(pick_icon_path("", "/does/not/exist", "X").is_none());
+        assert!(pick_icon_path("", "/does/not/exist", "X", &[]).is_none());
+
+        // No icon file and no install folder (a Store/MSI app): fall back to its Start Menu shortcut
+        let lnk = dir.join("Photos.lnk");
+        fs::write(&lnk, "x").unwrap();
+        let shortcuts = vec![(icon_key("Photos"), lnk.clone())];
+        assert_eq!(pick_icon_path("", "", "Microsoft Photos", &shortcuts), None, "loose names are not guessed");
+        assert_eq!(pick_icon_path("", "", "Photos", &shortcuts), Some(lnk));
 
         let cmd = format!("\"{}\" /background", dir.join("zoomish.exe").display());
         assert_eq!(exe_from_command(&cmd).unwrap().file_name().unwrap(), "zoomish.exe");
