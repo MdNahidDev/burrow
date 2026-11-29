@@ -15,7 +15,7 @@ import {
   Thermometer,
   Wifi,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { OsTarget, TelemetrySnapshot } from '../types/burrow';
 import { formatBytes, formatUptime } from '../utils/format';
 import { AppBadge } from './AppBadge';
@@ -126,14 +126,14 @@ export function StatusView({
   const [driveHealthLoading, setDriveHealthLoading] = useState(false);
   const [driveHealthError, setDriveHealthError] = useState<string | null>(null);
   const [driveHealthExpanded, setDriveHealthExpanded] = useState(false);
-  const refreshDriveHealth = async () => {
+  const refreshDriveHealth = useCallback(async () => {
     if (!isTauriRuntime()) return;
     setDriveHealthLoading(true);
     setDriveHealthError(null);
     try { setDriveHealth(await getDriveHealthTauri()); }
     catch (err) { setDriveHealthError(err instanceof Error ? err.message : String(err)); }
     finally { setDriveHealthLoading(false); }
-  };
+  }, []);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   const [history, setHistory] = useState<{
@@ -150,7 +150,7 @@ export function StatusView({
 
   useEffect(() => {
     if (isTauriRuntime()) void refreshDriveHealth();
-  }, []);
+  }, [refreshDriveHealth]);
 
   useEffect(() => {
     if (!telemetry) return;
