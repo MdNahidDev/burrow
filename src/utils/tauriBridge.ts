@@ -149,6 +149,22 @@ export interface NativeAnalyzeResult {
   truncated: boolean;
 }
 
+
+export interface NativeStoreApp {
+  packageFullName: string;
+  name: string;
+  publisher: string;
+  version: string;
+  packageFamilyName: string;
+  installLocation: string;
+  isFramework: boolean;
+  nonRemovable: boolean;
+}
+
+export const listStoreAppsTauri = () => invokeTauri<NativeStoreApp[]>('list_store_apps');
+export const removeStoreAppTauri = (packageFullName: string) =>
+  invokeTauri<string>('remove_store_app', { packageFullName });
+
 export const listInstalledAppsTauri = () => invokeTauri<NativeApp[]>('list_installed_apps');
 export const listInstalledAppsQuickTauri = () => invokeTauri<NativeApp[]>('list_installed_apps_quick');
 export const uninstallAppTauri = (appId: string) => invokeTauri<string>('uninstall_app', { appId });
