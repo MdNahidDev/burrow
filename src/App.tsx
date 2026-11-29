@@ -49,6 +49,8 @@ import {
   findAppLeftoversTauri,
   isTauriRuntime,
   listAppUpdatesTauri,
+  listStoreAppsTauri,
+  removeStoreAppTauri,
   listInstalledAppsQuickTauri,
   listInstalledAppsTauri,
   listStartupItemsTauri,
@@ -62,6 +64,7 @@ import {
   type LeftoverQuery,
   type NativeApp,
   type NativeUpdate,
+  type NativeStoreApp,
   type LeftoverResult,
 } from './utils/tauriBridge';
 import {
@@ -223,8 +226,22 @@ export default function App() {
   // Real list of installed programs, available updates and startup items.
   const nativeAppsRef = useRef<NativeApp[]>([]);
   const nativeUpdatesRef = useRef<NativeUpdate[]>([]);
+  const [storeApps, setStoreApps] = useState<NativeStoreApp[]>([]);
 
   const appsLoadingRef = useRef(false);
+  const refreshStoreApps = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try { setStoreApps(await listStoreAppsTauri()); }
+    catch (err) { showToast(err instanceof Error ? err.message : 'Could not read Microsoft Store apps.'); }
+  }, [showToast]);
+  const handleRemoveStoreApp = useCallback(async (app: NativeStoreApp) => {
+    if (!window.confirm(`Remove ${app.name} for this Windows user? This does not remove it from other Windows accounts.`)) return;
+    try {
+      await removeStoreAppTauri(app.packageFullName);
+      showToast(`${app.name} was removed for this Windows user.`);
+      await refreshStoreApps();
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Could not remove this Store app.'); }
+  }, [refreshStoreApps, showToast]);
   const refreshNativeApps = useCallback(async () => {
     if (!isTauriRuntime() || appsLoadingRef.current) return;
     appsLoadingRef.current = true;
@@ -993,6 +1010,9 @@ export default function App() {
             os={WINDOWS_OS}
             apps={appsWithIcons}
             startupItems={startupItems}
+            storeApps={storeApps}
+            onRefreshStoreApps={refreshStoreApps}
+            onRemoveStoreApp={handleRemoveStoreApp}
             selectedUninstallIds={selectedUninstallIds}
             selectedUpgradeIds={selectedUpgradeIds}
             onToggleUninstall={(id) => toggleSet(setSelectedUninstallIds, id)}
