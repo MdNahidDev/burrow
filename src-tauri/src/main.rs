@@ -14,6 +14,29 @@ mod files;
 mod native;
 mod appx;
 
+
+#[cfg(test)]
+mod json_collection_tests {
+    use super::*;
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct Record { value: u8 }
+
+    #[test]
+    fn parses_arrays_singletons_and_null_as_collections() {
+        assert_eq!(
+            parse_json_collection::<Record>(r#"[{"value":1},{"value":2}]"#).unwrap(),
+            vec![Record { value: 1 }, Record { value: 2 }]
+        );
+        assert_eq!(
+            parse_json_collection::<Record>(r#"{"value":7}"#).unwrap(),
+            vec![Record { value: 7 }]
+        );
+        assert!(parse_json_collection::<Record>("null").unwrap().is_empty());
+        assert!(parse_json_collection::<Record>("[]").unwrap().is_empty());
+    }
+}
+
 pub(crate) fn parse_json_collection<T: serde::de::DeserializeOwned>(
     raw: &str,
 ) -> Result<Vec<T>, serde_json::Error> {
