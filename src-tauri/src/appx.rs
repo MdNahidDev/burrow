@@ -61,7 +61,7 @@ ConvertTo-Json -InputObject $items -Depth 3 -Compress
         if trimmed.is_empty() || trimmed == "null" {
             return Ok(Vec::new());
         }
-        let mut apps: Vec<StoreApp> = serde_json::from_str(trimmed)
+        let mut apps: Vec<StoreApp> = crate::parse_json_collection::<StoreApp>(trimmed)
             .map_err(|e| format!("Could not read Microsoft Store app inventory: {}", e))?;
         apps.retain(|app| {
             !app.is_framework && !app.non_removable && !is_blocked_name(&app.name)
