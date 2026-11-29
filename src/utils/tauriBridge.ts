@@ -52,6 +52,24 @@ export async function fetchWindowsTelemetry(): Promise<TelemetrySnapshot> {
   return getTelemetryProfile('windows');
 }
 
+
+export interface NativeDriveHealth {
+  deviceId: string;
+  friendlyName: string;
+  mediaType: string;
+  busType: string;
+  sizeBytes: number;
+  healthStatus: string;
+  operationalStatus: string;
+  temperatureCelsius: number | null;
+  wearPercent: number | null;
+  powerOnHours: number | null;
+  readErrorsTotal: number | null;
+  writeErrorsTotal: number | null;
+}
+
+export const getDriveHealthTauri = () => invokeTauri<NativeDriveHealth[]>('get_drive_health');
+
 export async function scanWindowsTargetsTauri(targets: CleanTargetInput[]): Promise<CleanScanResult[]> {
   return invokeTauri<CleanScanResult[]>('scan_windows_targets', { targets });
 }
