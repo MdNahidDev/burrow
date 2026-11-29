@@ -98,7 +98,14 @@ if ($target.IsFramework -or $target.IsResourcePackage -or $target.NonRemovable) 
     throw 'Windows has marked this package as protected. Burrow will not remove it.'
 }}
 $blocked = @({blocked})
-if ($blocked -contains $target.Name -or $target.Name -like 'Microsoft.VCLibs.*' -or $target.Name -like 'Microsoft.NET.Native.*' -or $target.Name -like 'Microsoft.UI.Xaml.*' -or $target.Name -like 'Microsoft.WindowsAppRuntime.*') {{
+$blockedMatch = $false
+foreach ($blockedName in $blocked) {{
+    if (($target.Name -ieq $blockedName) -or $target.Name.StartsWith(($blockedName + '.'), [StringComparison]::OrdinalIgnoreCase)) {{
+        $blockedMatch = $true
+        break
+    }}
+}}
+if ($blockedMatch -or $target.Name -like 'Microsoft.VCLibs.*' -or $target.Name -like 'Microsoft.NET.Native.*' -or $target.Name -like 'Microsoft.UI.Xaml.*' -or $target.Name -like 'Microsoft.WindowsAppRuntime.*') {{
     throw 'This Windows component is protected. Burrow will not remove it.'
 }}
 Remove-AppxPackage -Package $target.PackageFullName -ErrorAction Stop
