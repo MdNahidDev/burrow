@@ -154,7 +154,7 @@ export function AppsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--text-secondary)]">
-          {tab !== 'startup' && (
+          {tab !== 'startup' && tab !== 'store' && (
             <>
               <button
                 onClick={() => toggleSort('name')}
@@ -226,7 +226,7 @@ export function AppsView({
           </span>
         </div>
 
-        {selectedCount > 0 && (
+        {selectedCount > 0 && tab !== 'store' && (
           <button
             onClick={onOpenDryRun}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full bg-[var(--pill-active-bg)] text-[var(--pill-active-text)] hover:opacity-90 transition-opacity"
