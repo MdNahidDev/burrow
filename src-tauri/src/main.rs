@@ -12,6 +12,7 @@ use sysinfo::{
 mod cleaner;
 mod files;
 mod native;
+mod appx;
 
 struct TelemetryState {
     sys: Mutex<System>,
@@ -968,6 +969,8 @@ fn main() {
             clean_windows_targets,
             run_windows_optimize,
             run_winget_upgrade,
+            appx::list_store_apps,
+            appx::remove_store_app,
             native::list_installed_apps,
             native::list_installed_apps_quick,
             native::uninstall_app,
