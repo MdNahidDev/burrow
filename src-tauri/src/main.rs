@@ -45,9 +45,9 @@ pub(crate) fn parse_json_collection<T: serde::de::DeserializeOwned>(
         serde_json::Value::Null => Ok(Vec::new()),
         serde_json::Value::Array(items) => items
             .into_iter()
-            .map(serde_json::from_value)
+             .map(serde_json::from_value::<T>)
             .collect(),
-        item => Ok(vec![serde_json::from_value(item)?]),
+        item => Ok(vec![serde_json::from_value::<T>(item)?]),
     }
 }
 
