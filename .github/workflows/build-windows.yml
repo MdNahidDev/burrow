@@ -6,6 +6,9 @@ on:
     tags: ['v*']
 permissions:
   contents: read
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: windows-latest
@@ -17,9 +20,8 @@ jobs:
       - run: npm install
       - name: TypeScript checks
         run: npm run lint
-      - name: Rust tests (report only)
+      - name: Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
-        continue-on-error: true
       - run: npm run tauri build
       - uses: actions/upload-artifact@v4
         with:
