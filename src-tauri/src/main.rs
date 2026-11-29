@@ -104,6 +104,70 @@ struct TelemetrySnapshot {
     battery: Option<BatteryMetric>,
 }
 
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DriveHealthMetric {
+    device_id: String,
+    friendly_name: String,
+    media_type: String,
+    bus_type: String,
+    size_bytes: u64,
+    health_status: String,
+    operational_status: String,
+    temperature_celsius: Option<f64>,
+    wear_percent: Option<u32>,
+    power_on_hours: Option<u64>,
+    read_errors_total: Option<u64>,
+    write_errors_total: Option<u64>,
+}
+
+/// Reads Windows Storage Management reliability counters. Missing sensor values remain null.
+#[tauri::command]
+async fn get_drive_health() -> Result<Vec<DriveHealthMetric>, String> {
+    #[cfg(windows)]
+    {
+        return tauri::async_runtime::spawn_blocking(|| {
+            let script = r#"
+$ErrorActionPreference = 'Stop'
+$items = @(Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
+    $disk = $_
+    $counter = $null
+    try { $counter = $disk | Get-StorageReliabilityCounter -ErrorAction Stop } catch {}
+    [PSCustomObject]@{
+        deviceId = [string]$disk.DeviceId
+        friendlyName = [string]$disk.FriendlyName
+        mediaType = [string]$disk.MediaType
+        busType = [string]$disk.BusType
+        sizeBytes = [UInt64]$disk.Size
+        healthStatus = [string]$disk.HealthStatus
+        operationalStatus = (@($disk.OperationalStatus) -join ', ')
+        temperatureCelsius = if ($null -ne $counter -and $null -ne $counter.Temperature) { [double]$counter.Temperature } else { $null }
+        wearPercent = if ($null -ne $counter -and $null -ne $counter.Wear) { [UInt32]$counter.Wear } else { $null }
+        powerOnHours = if ($null -ne $counter -and $null -ne $counter.PowerOnHours) { [UInt64]$counter.PowerOnHours } else { $null }
+        readErrorsTotal = if ($null -ne $counter -and $null -ne $counter.ReadErrorsTotal) { [UInt64]$counter.ReadErrorsTotal } else { $null }
+        writeErrorsTotal = if ($null -ne $counter -and $null -ne $counter.WriteErrorsTotal) { [UInt64]$counter.WriteErrorsTotal } else { $null }
+    }
+})
+ConvertTo-Json -InputObject $items -Depth 4 -Compress
+"#;
+            let output = native::run_powershell(script, &[])?;
+            let trimmed = output.trim();
+            if trimmed.is_empty() || trimmed == "null" {
+                return Ok(Vec::new());
+            }
+            serde_json::from_str::<Vec<DriveHealthMetric>>(trimmed)
+                .map_err(|e| format!("Could not parse Windows drive health data: {}", e))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Drive health monitoring is currently supported on Windows only.".to_string())
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BatteryMetric {
@@ -965,6 +1029,7 @@ fn main() {
         .manage(TelemetryState::new())
         .invoke_handler(tauri::generate_handler![
             get_system_telemetry,
+            get_drive_health,
             scan_windows_targets,
             clean_windows_targets,
             run_windows_optimize,
