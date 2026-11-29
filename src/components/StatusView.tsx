@@ -1,4 +1,4 @@
-import { isTauriRuntime } from '../utils/tauriBridge';
+import { getDriveHealthTauri, isTauriRuntime, type NativeDriveHealth } from '../utils/tauriBridge';
 import {
   Activity,
   ArrowUpDown,
@@ -122,6 +122,18 @@ export function StatusView({
   const [keepAwake, setKeepAwake] = useState(false);
   const [cleanScreenOpen, setCleanScreenOpen] = useState(false);
   const [cardEightMode, setCardEightMode] = useState<'thermal' | 'disk'>('thermal');
+  const [driveHealth, setDriveHealth] = useState<NativeDriveHealth[]>([]);
+  const [driveHealthLoading, setDriveHealthLoading] = useState(false);
+  const [driveHealthError, setDriveHealthError] = useState<string | null>(null);
+  const [driveHealthExpanded, setDriveHealthExpanded] = useState(false);
+  const refreshDriveHealth = async () => {
+    if (!isTauriRuntime()) return;
+    setDriveHealthLoading(true);
+    setDriveHealthError(null);
+    try { setDriveHealth(await getDriveHealthTauri()); }
+    catch (err) { setDriveHealthError(err instanceof Error ? err.message : String(err)); }
+    finally { setDriveHealthLoading(false); }
+  };
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   const [history, setHistory] = useState<{
@@ -135,6 +147,10 @@ export function StatusView({
     net: [12, 22, 18, 34, 29, 25, 31, 22, 24, 21],
     disk: [8, 12, 9, 14, 11, 7, 10, 6, 8, 5],
   });
+
+  useEffect(() => {
+    if (isTauriRuntime()) void refreshDriveHealth();
+  }, []);
 
   useEffect(() => {
     if (!telemetry) return;
@@ -616,6 +632,51 @@ export function StatusView({
           </div>
         </button>
       </div>
+
+      {live && (
+        <section className="rounded-2xl glass-panel overflow-hidden">
+          <div className="px-5 py-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
+                <HardDrive className="w-4 h-4 text-[var(--status-info)]" /> Drive health
+              </div>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">Windows physical-drive reliability data. Unsupported sensor readings are shown as unavailable.</p>
+            </div>
+            <button type="button" onClick={() => void refreshDriveHealth()} disabled={driveHealthLoading} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full glass-panel glass-panel-hover text-xs text-[var(--text-secondary)] disabled:opacity-50">
+              <RefreshCw className={`w-3 h-3 ${driveHealthLoading ? 'animate-spin' : ''}`} /> Refresh
+            </button>
+          </div>
+          {driveHealthError ? (
+            <div className="px-5 pb-4 text-xs text-[var(--status-warn)]">{driveHealthError}</div>
+          ) : driveHealthLoading && driveHealth.length === 0 ? (
+            <div className="px-5 pb-4 text-xs text-[var(--text-muted)]">Reading physical drive health…</div>
+          ) : driveHealth.length === 0 ? (
+            <div className="px-5 pb-4 text-xs text-[var(--text-muted)]">Windows did not expose physical-drive reliability data on this device.</div>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {driveHealth.slice(0, driveHealthExpanded ? undefined : 3).map((drive) => (
+                <div key={drive.deviceId} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-[var(--text-primary)] truncate">{drive.friendlyName || `Physical drive ${drive.deviceId}`}</div>
+                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">{drive.mediaType} · {drive.busType} · {formatBytes(drive.sizeBytes, 0)}</div>
+                    <div className="mt-1 text-[11px] text-[var(--text-secondary)]">Status: {drive.healthStatus || 'Unknown'} · {drive.operationalStatus || 'Operational status unavailable'}</div>
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+                    <span className="text-[var(--text-secondary)]">Temp <b className="text-[var(--text-primary)]">{drive.temperatureCelsius == null ? '—' : `${drive.temperatureCelsius}°C`}</b></span>
+                    <span className="text-[var(--text-secondary)]">Wear <b className="text-[var(--text-primary)]">{drive.wearPercent == null ? '—' : `${drive.wearPercent}%`}</b></span>
+                    <span className="text-[var(--text-secondary)]">Power-on <b className="text-[var(--text-primary)]">{drive.powerOnHours == null ? '—' : `${drive.powerOnHours.toLocaleString()} h`}</b></span>
+                  </div>
+                </div>
+              ))}
+              {driveHealth.length > 3 && (
+                <button type="button" onClick={() => setDriveHealthExpanded((value) => !value)} className="px-5 py-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+                  {driveHealthExpanded ? 'Show fewer drives' : `Show all ${driveHealth.length} drives`}
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Process List Glass Table (matching screenshots 2 & 3) */}
       <div className="rounded-2xl glass-panel overflow-hidden">
