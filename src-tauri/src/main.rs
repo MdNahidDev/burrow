@@ -224,6 +224,29 @@ fn battery_capacity_health(designed: Option<u64>, full: Option<u64>) -> Option<f
     Some(((full / design) * 100.0).clamp(0.0, 100.0))
 }
 
+fn battery_capacity_wear(designed: Option<u64>, full: Option<u64>) -> Option<f64> {
+    battery_capacity_health(designed, full).map(|health| 100.0 - health)
+}
+
+#[cfg(test)]
+mod battery_health_tests {
+    use super::*;
+
+    #[test]
+    fn calculates_capacity_health_and_wear() {
+        assert_eq!(battery_capacity_health(Some(50_000), Some(40_000)), Some(80.0));
+        assert_eq!(battery_capacity_wear(Some(50_000), Some(40_000)), Some(20.0));
+    }
+
+    #[test]
+    fn capacity_health_handles_missing_zero_and_over_design_values() {
+        assert_eq!(battery_capacity_health(None, Some(40_000)), None);
+        assert_eq!(battery_capacity_health(Some(0), Some(40_000)), None);
+        assert_eq!(battery_capacity_health(Some(50_000), Some(0)), None);
+        assert_eq!(battery_capacity_health(Some(50_000), Some(55_000)), Some(100.0));
+    }
+}
+
 /// Battery design/full-charge capacity can be unavailable on some firmware or PCs.
 #[tauri::command]
 async fn get_battery_health() -> Result<Vec<BatteryHealthMetric>, String> {
@@ -271,7 +294,7 @@ ConvertTo-Json -InputObject $items -Depth 4 -Compress
                     battery.designed_capacity_mwh,
                     battery.full_charge_capacity_mwh,
                 );
-                let wear_percent = health_percent.map(|health| (100.0 - health).max(0.0));
+                let wear_percent = battery_capacity_wear(battery.designed_capacity_mwh, battery.full_charge_capacity_mwh);
                 BatteryHealthMetric {
                     instance_name: battery.instance_name,
                     device_name: battery.device_name,
