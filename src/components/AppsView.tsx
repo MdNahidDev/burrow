@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { InstalledApp, OsTarget, StartupItem } from '../types/burrow';
+import type { NativeStoreApp } from '../utils/tauriBridge';
 import { formatBytes, formatRelativeDays } from '../utils/format';
 import { AppBadge } from './AppBadge';
 
@@ -18,6 +19,9 @@ interface AppsViewProps {
   os: OsTarget;
   apps: InstalledApp[];
   startupItems: StartupItem[];
+  storeApps: NativeStoreApp[];
+  onRefreshStoreApps: () => void;
+  onRemoveStoreApp: (app: NativeStoreApp) => void;
   selectedUninstallIds: Set<string>;
   selectedUpgradeIds: Set<string>;
   onToggleUninstall: (appId: string) => void;
@@ -27,13 +31,16 @@ interface AppsViewProps {
   onRefresh: () => void;
 }
 
-type AppsSubTab = 'uninstall' | 'updates' | 'startup';
+type AppsSubTab = 'uninstall' | 'updates' | 'startup' | 'store';
 type SortField = 'size' | 'name' | 'used';
 
 export function AppsView({
   os,
   apps,
   startupItems,
+  storeApps,
+  onRefreshStoreApps,
+  onRemoveStoreApp,
   selectedUninstallIds,
   selectedUpgradeIds,
   onToggleUninstall,
@@ -120,6 +127,7 @@ export function AppsView({
                 { id: 'uninstall', label: 'Uninstall' },
                 { id: 'updates', label: outdatedCount > 0 ? `Updates (${outdatedCount})` : 'Updates' },
                 { id: 'startup', label: 'Startup' },
+                { id: 'store', label: 'Store apps' },
               ] as const
             ).map((item) => (
               <button
@@ -212,7 +220,9 @@ export function AppsView({
           <span className="text-[var(--text-muted)] tabular-nums">
             {tab === 'startup'
               ? `${filteredStartup.length} entries`
-              : `${filteredApps.length} apps, ${formatBytes(totalFootprintAll)}`}
+              : tab === 'store'
+                ? `${storeApps.length} Microsoft Store apps`
+                : `${filteredApps.length} apps, ${formatBytes(totalFootprintAll)}`}
           </span>
         </div>
 
@@ -233,7 +243,25 @@ export function AppsView({
 
       {/* Main Spacious Glass List + Optional Leftover Drawer */}
       <div className={inspectedApp && tab !== 'startup' ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start' : ''}>
-        {tab !== 'startup' ? (
+        {tab === 'store' ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1 text-xs text-[var(--text-muted)]">
+              <span>Current Windows user only. Protected Windows components are excluded.</span>
+              <button onClick={onRefreshStoreApps} className="inline-flex items-center gap-1.5 hover:text-[var(--text-primary)]"><RefreshCw className="w-3 h-3" /> Refresh</button>
+            </div>
+            {storeApps.filter((app) => !query.trim() || `${app.name} ${app.publisher}`.toLowerCase().includes(query.trim().toLowerCase())).map((app) => (
+              <div key={app.packageFullName} className="px-4 py-3 rounded-xl flex items-center justify-between gap-4 hover:bg-[var(--bg-surface-hover)] border border-transparent">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-[var(--text-primary)] truncate">{app.name}</div>
+                  <div className="mt-0.5 text-xs text-[var(--text-muted)] truncate">{app.publisher} · {app.version}</div>
+                  <div className="mt-0.5 text-[11px] font-mono text-[var(--text-muted)] truncate">{app.packageFamilyName}</div>
+                </div>
+                <button type="button" onClick={() => onRemoveStoreApp(app)} className="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium text-[var(--status-danger)] border border-[var(--border-subtle)] hover:bg-[var(--bg-inset)]">Remove</button>
+              </div>
+            ))}
+            {storeApps.length === 0 && <div className="py-12 text-center text-xs text-[var(--text-muted)]">No removable Microsoft Store apps found, or inventory has not loaded yet.</div>}
+          </div>
+        ) : tab !== 'startup' ? (
           <div className="space-y-1">
             {filteredApps.map((app) => {
               const footprint = totalAppFootprint(app);
