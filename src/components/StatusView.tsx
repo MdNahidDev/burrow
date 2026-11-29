@@ -731,6 +731,8 @@ export function StatusView({
                     <span className="text-[var(--text-secondary)]">Temp <b className="text-[var(--text-primary)]">{drive.temperatureCelsius == null ? '—' : `${drive.temperatureCelsius}°C`}</b></span>
                     <span className="text-[var(--text-secondary)]">Wear <b className="text-[var(--text-primary)]">{drive.wearPercent == null ? '—' : `${drive.wearPercent}%`}</b></span>
                     <span className="text-[var(--text-secondary)]">Power-on <b className="text-[var(--text-primary)]">{drive.powerOnHours == null ? '—' : `${drive.powerOnHours.toLocaleString()} h`}</b></span>
+                    <span className="text-[var(--text-secondary)]">Read errors <b className="text-[var(--text-primary)]">{drive.readErrorsTotal == null ? '—' : drive.readErrorsTotal.toLocaleString()}</b></span>
+                    <span className="text-[var(--text-secondary)]">Write errors <b className="text-[var(--text-primary)]">{drive.writeErrorsTotal == null ? '—' : drive.writeErrorsTotal.toLocaleString()}</b></span>
                   </div>
                 </div>
               ))}
