@@ -1,7 +1,7 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -72,6 +72,7 @@ impl IntelligenceState {
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA foreign_keys=ON;
+             PRAGMA secure_delete=ON;
              CREATE TABLE IF NOT EXISTS snapshots (
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                observed_at TEXT NOT NULL,
@@ -229,6 +230,8 @@ pub async fn intelligence_create_snapshot(
             params![snapshot_id,observed_at,category,label,format!("{} is no longer present in the latest inventory.",label),old_value,evidence]).map_err(|e| e.to_string())?;
         event_count += 1;
     }
+    // Keep the history bounded; deleting a snapshot cascades to its observations and events.
+    tx.execute("DELETE FROM snapshots WHERE id NOT IN (SELECT id FROM snapshots ORDER BY id DESC LIMIT 100)", []).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(IntelligenceSnapshotResult { snapshot_id, observed_at, observation_count: observations.len(), event_count, baseline })
 }
@@ -271,6 +274,7 @@ pub fn intelligence_set_paused(state: tauri::State<'_, IntelligenceState>, pause
 pub fn intelligence_clear_history(state: tauri::State<'_, IntelligenceState>) -> Result<(), String> {
     let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
     conn.execute("DELETE FROM snapshots", []).map_err(|e| e.to_string())?;
+    conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;").map_err(|e| e.to_string())?;
     Ok(())
 }
 
