@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Clock3, Database, Pause, Play, RefreshCw, ShieldCheck, Trash2, HardDrive, Package, ChevronDown, ChevronUp } from 'lucide-react';
+import { Activity, Clock3, Database, Pause, Play, RefreshCw, ShieldCheck, Trash2, HardDrive, Package, Rocket, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   clearMemoryHistoryTauri,
   createMemorySnapshotTauri,
@@ -17,7 +17,7 @@ function displayTime(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 function categoryIcon(category: string) {
-  return category === 'storage' ? HardDrive : category === 'application' ? Package : Activity;
+  return category === 'storage' ? HardDrive : category === 'application' ? Package : category === 'startup' ? Rocket : Activity;
 }
 
 export function MemoryView({ onNotify }: { onNotify: (message: string) => void }) {
@@ -85,8 +85,9 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
       <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm text-[var(--text-secondary)]">
         <div className="flex gap-2"><HardDrive className="w-4 h-4 mt-0.5 shrink-0"/> Aggregate volume capacity and used-space measurements</div>
         <div className="flex gap-2"><Package className="w-4 h-4 mt-0.5 shrink-0"/> Installed desktop app names, versions and publishers</div>
+        <div className="flex gap-2"><Rocket className="w-4 h-4 mt-0.5 shrink-0"/> Startup entry names, locations, publishers and enabled state</div>
       </div>
-      <p className="mt-3 text-xs text-[var(--text-muted)]">Stored in a local SQLite database. No file contents, personal documents, browser history, screenshots or keystrokes are collected. Snapshots run only when you request them.</p>
+      <p className="mt-3 text-xs text-[var(--text-muted)]">Stored in a local SQLite database. Startup command strings are deliberately excluded. No file contents, personal documents, browser history, screenshots or keystrokes are collected. Snapshots run only when you request them.</p>
     </div>
 
     <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Change timeline</h2><p className="text-xs text-[var(--text-secondary)]">New, removed and changed inventory items, with evidence.</p></div><button onClick={() => void refresh()} className="glass-pill rounded-full p-2" aria-label="Refresh timeline"><RefreshCw className="w-4 h-4"/></button></div>
