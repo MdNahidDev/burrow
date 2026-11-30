@@ -179,8 +179,34 @@ ConvertTo-Json -InputObject $items -Depth 3 -Compress
 pub async fn intelligence_create_snapshot(
     state: tauri::State<'_, IntelligenceState>,
 ) -> Result<IntelligenceSnapshotResult, String> {
-    let observations = tauri::async_runtime::spawn_blocking(collect_observations)
+    let mut observations = tauri::async_runtime::spawn_blocking(collect_observations)
         .await.map_err(|e| e.to_string())??;
+
+    // Reuse Burrow's existing read-only startup inventory collector. Never persist
+    // command strings: they can contain private arguments, paths, or credentials.
+    #[cfg(windows)]
+    {
+        let startup_items = crate::native::list_startup_items().await?;
+        for item in startup_items {
+            let stable_name = item.name.trim();
+            if stable_name.is_empty() { continue; }
+            let scope = item.scope.trim();
+            let key = format!("startup:{}:{}", scope.to_lowercase(), stable_name.to_lowercase());
+            observations.push(Observation {
+                key,
+                category: "startup".into(),
+                label: format!("{} ({})", stable_name, scope),
+                value: json!({
+                    "name": stable_name,
+                    "scope": scope,
+                    "publisher": item.publisher,
+                    "enabled": item.enabled
+                }),
+                evidence: "Windows Run registry entry and StartupApproved state, read through Burrow's existing startup inventory collector. Command strings are deliberately not retained.".into(),
+            });
+        }
+    }
+    observations.sort_by(|a,b| a.key.cmp(&b.key));
     let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
     let paused: String = conn.query_row("SELECT value FROM settings WHERE key='paused'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
     if paused == "true" { return Err("Burrow Memory is paused. Resume it before taking a snapshot.".into()); }
