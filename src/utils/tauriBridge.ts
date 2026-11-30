@@ -336,3 +336,8 @@ export const listMemoryEventsTauri = (limit = 100) => invokeTauri<MemoryEvent[]>
 export const getMemoryStatusTauri = () => invokeTauri<MemoryStatus>('intelligence_get_status');
 export const setMemoryPausedTauri = (paused: boolean) => invokeTauri<void>('intelligence_set_paused', { paused });
 export const clearMemoryHistoryTauri = () => invokeTauri<void>('intelligence_clear_history');
+export interface MonitoredFolder { id: string; label: string; path: string }
+export const listMemoryFoldersTauri = () => invokeTauri<MonitoredFolder[]>('intelligence_list_folders');
+export const addMemoryFolderTauri = (path: string) => invokeTauri<MonitoredFolder>('intelligence_add_folder', { path });
+export const removeMemoryFolderTauri = (id: string) => invokeTauri<void>('intelligence_remove_folder', { id });
+export const pickFolderTauri = () => invokeTauri<string | null>('pick_folder');
