@@ -303,3 +303,36 @@ export const deleteDuplicatesTauri = (items: { keep: string; delete: string[] }[
   invokeTauri<TrashResult[]>('delete_duplicates', { items, permanent });
 export const getAppIconsTauri = (items: { id: string; path: string }[]) =>
   invokeTauri<Record<string, string>>('get_app_icons', { items });
+
+
+// ---- Burrow Memory: local snapshots, timeline and evidence ----
+export interface MemoryEvent {
+  id: number;
+  snapshotId: number;
+  observedAt: string;
+  category: string;
+  eventType: 'added' | 'removed' | 'changed' | string;
+  subject: string;
+  summary: string;
+  beforeValue: string | null;
+  afterValue: string | null;
+  evidence: string;
+}
+export interface MemoryStatus {
+  paused: boolean;
+  snapshotCount: number;
+  eventCount: number;
+  lastSnapshot: string | null;
+}
+export interface MemorySnapshotResult {
+  snapshotId: number;
+  observedAt: string;
+  observationCount: number;
+  eventCount: number;
+  baseline: boolean;
+}
+export const createMemorySnapshotTauri = () => invokeTauri<MemorySnapshotResult>('intelligence_create_snapshot');
+export const listMemoryEventsTauri = (limit = 100) => invokeTauri<MemoryEvent[]>('intelligence_list_events', { limit });
+export const getMemoryStatusTauri = () => invokeTauri<MemoryStatus>('intelligence_get_status');
+export const setMemoryPausedTauri = (paused: boolean) => invokeTauri<void>('intelligence_set_paused', { paused });
+export const clearMemoryHistoryTauri = () => invokeTauri<void>('intelligence_clear_history');
