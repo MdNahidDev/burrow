@@ -2,7 +2,9 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
@@ -46,6 +48,13 @@ pub struct IntelligenceStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitoredFolder { pub id: String, pub label: String, pub path: String }
+
+#[derive(Debug, Clone)]
+struct FolderMeasurement { bytes: u64, files: u64, directories: u64, truncated: bool }
+
 struct Observation {
     key: String,
     category: String,
@@ -101,6 +110,7 @@ impl IntelligenceState {
                evidence TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS monitored_folders (id TEXT PRIMARY KEY, label TEXT NOT NULL, path TEXT NOT NULL);
              INSERT OR IGNORE INTO settings(key, value) VALUES ('paused', 'false');
              PRAGMA user_version=1;"
         ).map_err(|e| format!("Could not initialize intelligence database: {e}"))?;
@@ -108,7 +118,41 @@ impl IntelligenceState {
     }
 }
 
-fn collect_observations() -> Result<Vec<Observation>, String> {
+fn measure_folder(root: &Path) -> Result<FolderMeasurement, String> {
+    if !root.is_dir() { return Err("The selected folder is unavailable or is no longer a directory.".into()); }
+    let started = Instant::now();
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    let mut result = FolderMeasurement { bytes: 0, files: 0, directories: 0, truncated: false };
+    while let Some((dir, depth)) = stack.pop() {
+        if started.elapsed() > std::time::Duration::from_secs(8) || result.files >= 100_000 || depth >= 32 {
+            result.truncated = true; break;
+        }
+        let entries = match std::fs::read_dir(&dir) { Ok(v) => v, Err(_) => { result.truncated = true; continue; } };
+        for entry in entries.flatten() {
+            if started.elapsed() > std::time::Duration::from_secs(8) || result.files >= 100_000 { result.truncated = true; break; }
+            let Ok(kind) = entry.file_type() else { result.truncated = true; continue; };
+            // Never follow symlinks, junctions, or other reparse points.
+            if kind.is_symlink() { continue; }
+            if kind.is_dir() { result.directories += 1; stack.push((entry.path(), depth + 1)); }
+            else if kind.is_file() { if let Ok(meta) = entry.metadata() { result.files += 1; result.bytes = result.bytes.saturating_add(meta.len()); } }
+        }
+    }
+    Ok(result)
+}
+
+fn folder_observations(roots: &[MonitoredFolder]) -> Vec<Observation> {
+    roots.iter().filter_map(|root| {
+        let measurement = match measure_folder(Path::new(&root.path)) { Ok(v) => v, Err(_) => return None };
+        Some(Observation {
+            key: format!("folder:{}", root.id), category: "folder".into(), label: root.label.clone(),
+            value: json!({"bytes":measurement.bytes,"files":measurement.files,"directories":measurement.directories,"truncated":measurement.truncated}),
+            evidence: if measurement.truncated { "User-selected folder metadata scan; bounded at 100,000 files, 32 directory levels or 8 seconds. Some content may be uncounted. No names or file contents are stored; symbolic links are skipped.".into() }
+                else { "User-selected folder metadata scan. Aggregate file sizes and counts only; no names or file contents are stored. Symbolic links are skipped.".into() },
+        })
+    }).collect()
+}
+
+fn collect_observations(roots: Vec<MonitoredFolder>) -> Result<Vec<Observation>, String> {
     let mut out = Vec::new();
 
     // Volume measurements are aggregate metadata only; no file names or contents are collected.
@@ -171,6 +215,7 @@ ConvertTo-Json -InputObject $items -Depth 3 -Compress
         }
     }
 
+    out.extend(folder_observations(&roots));
     out.sort_by(|a,b| a.key.cmp(&b.key));
     Ok(out)
 }
@@ -179,7 +224,14 @@ ConvertTo-Json -InputObject $items -Depth 3 -Compress
 pub async fn intelligence_create_snapshot(
     state: tauri::State<'_, IntelligenceState>,
 ) -> Result<IntelligenceSnapshotResult, String> {
-    let mut observations = tauri::async_runtime::spawn_blocking(collect_observations)
+    // Read opt-in folder roots before scanning; the paths are stored locally so the user can remove them.
+    let roots = {
+        let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+        let mut stmt = conn.prepare("SELECT id,label,path FROM monitored_folders ORDER BY label").map_err(|e| e.to_string())?;
+        stmt.query_map([], |r| Ok(MonitoredFolder { id:r.get(0)?, label:r.get(1)?, path:r.get(2)? }))
+            .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?
+    };
+    let mut observations = tauri::async_runtime::spawn_blocking(move || collect_observations(roots))
         .await.map_err(|e| e.to_string())??;
 
     // Reuse Burrow's existing read-only startup inventory collector. Never persist
@@ -300,6 +352,35 @@ pub fn intelligence_get_status(state: tauri::State<'_, IntelligenceState>) -> Re
 pub fn intelligence_set_paused(state: tauri::State<'_, IntelligenceState>, paused: bool) -> Result<(), String> {
     let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
     conn.execute("UPDATE settings SET value=?1 WHERE key='paused'", [if paused {"true"} else {"false"}]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn intelligence_list_folders(state: tauri::State<'_, IntelligenceState>) -> Result<Vec<MonitoredFolder>, String> {
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    let mut stmt = conn.prepare("SELECT id,label,path FROM monitored_folders ORDER BY label").map_err(|e| e.to_string())?;
+    stmt.query_map([], |r| Ok(MonitoredFolder { id:r.get(0)?, label:r.get(1)?, path:r.get(2)? }))
+        .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn intelligence_add_folder(state: tauri::State<'_, IntelligenceState>, path: String) -> Result<MonitoredFolder, String> {
+    if path.trim().is_empty() || path.len() > 4096 { return Err("Choose a valid folder.".into()); }
+    let canonical = std::fs::canonicalize(&path).map_err(|_| "The selected folder could not be accessed.".to_string())?;
+    if !canonical.is_dir() { return Err("Choose a folder, not a file.".into()); }
+    let path_string = canonical.to_string_lossy().to_string();
+    let mut hasher = Sha256::new(); hasher.update(path_string.to_lowercase().as_bytes());
+    let id = format!("{:x}", hasher.finalize());
+    let label = canonical.file_name().and_then(|n| n.to_str()).filter(|s| !s.is_empty()).unwrap_or("Selected folder").to_string();
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    conn.execute("INSERT OR REPLACE INTO monitored_folders(id,label,path) VALUES (?1,?2,?3)", params![id,label,path_string]).map_err(|e| e.to_string())?;
+    Ok(MonitoredFolder { id, label, path: path_string })
+}
+
+#[tauri::command]
+pub fn intelligence_remove_folder(state: tauri::State<'_, IntelligenceState>, id: String) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    conn.execute("DELETE FROM monitored_folders WHERE id=?1", [id]).map_err(|e| e.to_string())?;
     Ok(())
 }
 
