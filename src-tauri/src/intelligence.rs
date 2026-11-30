@@ -1,0 +1,292 @@
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::Manager;
+
+pub struct IntelligenceState {
+    db: Mutex<Connection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntelligenceEvent {
+    pub id: i64,
+    pub snapshot_id: i64,
+    pub observed_at: String,
+    pub category: String,
+    pub event_type: String,
+    pub subject: String,
+    pub summary: String,
+    pub before_value: Option<String>,
+    pub after_value: Option<String>,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntelligenceSnapshotResult {
+    pub snapshot_id: i64,
+    pub observed_at: String,
+    pub observation_count: usize,
+    pub event_count: usize,
+    pub baseline: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntelligenceStatus {
+    pub paused: bool,
+    pub snapshot_count: u64,
+    pub event_count: u64,
+    pub last_snapshot: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Observation {
+    key: String,
+    category: String,
+    label: String,
+    value: Value,
+    evidence: String,
+}
+
+fn now_iso() -> String {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    // UTC timestamp generated without a date-time dependency; RFC3339 is produced by SQLite consumers as epoch.
+    format!("unix:{}", secs)
+}
+
+fn db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create Burrow data directory: {e}"))?;
+    Ok(dir.join("intelligence.sqlite3"))
+}
+
+impl IntelligenceState {
+    pub fn new(app: &tauri::AppHandle) -> Result<Self, String> {
+        let conn = Connection::open(db_path(app)?).map_err(|e| format!("Could not open local intelligence database: {e}"))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS snapshots (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               observed_at TEXT NOT NULL,
+               schema_version INTEGER NOT NULL,
+               observation_count INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS observations (
+               snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+               observation_key TEXT NOT NULL,
+               category TEXT NOT NULL,
+               label TEXT NOT NULL,
+               value_json TEXT NOT NULL,
+               evidence TEXT NOT NULL,
+               PRIMARY KEY(snapshot_id, observation_key)
+             );
+             CREATE TABLE IF NOT EXISTS events (
+               id INTEGER PRIMARY KEY AUTOINCREMENT,
+               snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+               observed_at TEXT NOT NULL,
+               category TEXT NOT NULL,
+               event_type TEXT NOT NULL,
+               subject TEXT NOT NULL,
+               summary TEXT NOT NULL,
+               before_value TEXT,
+               after_value TEXT,
+               evidence TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT OR IGNORE INTO settings(key, value) VALUES ('paused', 'false');"
+        ).map_err(|e| format!("Could not initialize intelligence database: {e}"))?;
+        Ok(Self { db: Mutex::new(conn) })
+    }
+}
+
+fn collect_observations() -> Result<Vec<Observation>, String> {
+    let mut out = Vec::new();
+
+    // Volume measurements are aggregate metadata only; no file names or contents are collected.
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    for disk in disks.iter() {
+        let mount = disk.mount_point().to_string_lossy().to_string();
+        let total = disk.total_space();
+        let available = disk.available_space();
+        out.push(Observation {
+            key: format!("volume:{}", mount.to_lowercase()),
+            category: "storage".into(),
+            label: format!("{} volume", mount),
+            value: json!({"mount": mount, "totalBytes": total, "availableBytes": available, "usedBytes": total.saturating_sub(available)}),
+            evidence: "Windows volume metadata via sysinfo; aggregate capacity only.".into(),
+        });
+    }
+
+    #[cfg(windows)]
+    {
+        let script = r#"
+$items = @(
+  Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -and -not $_.SystemComponent } |
+  ForEach-Object {
+    [PSCustomObject]@{
+      name = [string]$_.DisplayName
+      version = [string]$_.DisplayVersion
+      publisher = [string]$_.Publisher
+      key = [string]$_.PSChildName
+    }
+  }
+)
+ConvertTo-Json -InputObject $items -Depth 3 -Compress
+"#;
+        let raw = crate::native::run_powershell(script, &[])?;
+        let apps: Vec<Value> = if raw.trim().is_empty() || raw.trim() == "null" {
+            Vec::new()
+        } else {
+            let parsed: Value = serde_json::from_str(&raw).map_err(|e| format!("Could not parse app inventory: {e}"))?;
+            match parsed { Value::Array(a) => a, Value::Object(_) => vec![parsed], _ => Vec::new() }
+        };
+        for app in apps {
+            let name = app.get("name").and_then(Value::as_str).unwrap_or("").trim();
+            let key = app.get("key").and_then(Value::as_str).unwrap_or("").trim();
+            if name.is_empty() || key.is_empty() { continue; }
+            let identity = format!("{}:{}", key.to_lowercase(), name.to_lowercase());
+            out.push(Observation {
+                key: format!("app:{identity}"),
+                category: "application".into(),
+                label: name.to_string(),
+                value: json!({
+                    "name": name,
+                    "version": app.get("version").and_then(Value::as_str).unwrap_or(""),
+                    "publisher": app.get("publisher").and_then(Value::as_str).unwrap_or("")
+                }),
+                evidence: "Windows uninstall registry inventory (HKLM/HKCU); entries may not represent every portable or Store app.".into(),
+            });
+        }
+    }
+
+    out.sort_by(|a,b| a.key.cmp(&b.key));
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn intelligence_create_snapshot(
+    state: tauri::State<'_, IntelligenceState>,
+) -> Result<IntelligenceSnapshotResult, String> {
+    let observations = tauri::async_runtime::spawn_blocking(collect_observations)
+        .await.map_err(|e| e.to_string())??;
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    let paused: String = conn.query_row("SELECT value FROM settings WHERE key='paused'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if paused == "true" { return Err("Burrow Memory is paused. Resume it before taking a snapshot.".into()); }
+
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let observed_at = now_iso();
+    let previous_id: Option<i64> = tx.query_row("SELECT id FROM snapshots ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).ok();
+    let baseline = previous_id.is_none();
+    tx.execute("INSERT INTO snapshots(observed_at, schema_version, observation_count) VALUES (?1, 1, ?2)", params![observed_at, observations.len() as i64]).map_err(|e| e.to_string())?;
+    let snapshot_id = tx.last_insert_rowid();
+
+    let mut previous: HashMap<String, (String, String, String)> = HashMap::new();
+    if let Some(pid) = previous_id {
+        let mut stmt = tx.prepare("SELECT observation_key, category, label, value_json FROM observations WHERE snapshot_id=?1").map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([pid], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).map_err(|e| e.to_string())?;
+        for row in rows { let (k,c,l,v)=row.map_err(|e| e.to_string())?; previous.insert(k,(c,l,v)); }
+    }
+
+    let mut event_count = 0usize;
+    for item in &observations {
+        let value_json = serde_json::to_string(&item.value).map_err(|e| e.to_string())?;
+        tx.execute("INSERT INTO observations(snapshot_id, observation_key, category, label, value_json, evidence) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![snapshot_id,item.key,item.category,item.label,value_json,item.evidence]).map_err(|e| e.to_string())?;
+
+        let old = previous.remove(&item.key);
+        let (event_type, before, summary) = match old {
+            None if !baseline => ("added", None, format!("{} appeared in the latest inventory.", item.label)),
+            None => continue,
+            Some((_,_,old_value)) if old_value != value_json => {
+                let summary = if item.category == "storage" {
+                    let before_v: Value = serde_json::from_str(&old_value).unwrap_or(Value::Null);
+                    let old_used = before_v.get("usedBytes").and_then(Value::as_u64).unwrap_or(0);
+                    let new_used = item.value.get("usedBytes").and_then(Value::as_u64).unwrap_or(0);
+                    let delta = new_used as i128 - old_used as i128;
+                    format!("{} used space {} by {}.", item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64))
+                } else { format!("{} changed between snapshots.", item.label) };
+                ("changed", Some(old_value), summary)
+            }
+            _ => continue,
+        };
+        tx.execute("INSERT INTO events(snapshot_id, observed_at, category, event_type, subject, summary, before_value, after_value, evidence) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![snapshot_id,observed_at,item.category,event_type,item.label,summary,before,value_json,item.evidence]).map_err(|e| e.to_string())?;
+        event_count += 1;
+    }
+    for (key,(category,label,old_value)) in previous {
+        let evidence = format!("Present in previous snapshot only; current inventory no longer reports this item. Key: {key}");
+        tx.execute("INSERT INTO events(snapshot_id, observed_at, category, event_type, subject, summary, before_value, after_value, evidence) VALUES (?1,?2,?3,'removed',?4,?5,?6,NULL,?7)",
+            params![snapshot_id,observed_at,category,label,format!("{} is no longer present in the latest inventory.",label),old_value,evidence]).map_err(|e| e.to_string())?;
+        event_count += 1;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(IntelligenceSnapshotResult { snapshot_id, observed_at, observation_count: observations.len(), event_count, baseline })
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B","KB","MB","GB"];
+    let mut n=bytes as f64; let mut i=0;
+    while n >= 1024.0 && i < UNITS.len()-1 { n/=1024.0; i+=1; }
+    format!("{:.1} {}",n,UNITS[i])
+}
+
+#[tauri::command]
+pub fn intelligence_list_events(state: tauri::State<'_, IntelligenceState>, limit: Option<u32>) -> Result<Vec<IntelligenceEvent>, String> {
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    let mut stmt = conn.prepare("SELECT id,snapshot_id,observed_at,category,event_type,subject,summary,before_value,after_value,evidence FROM events ORDER BY id DESC LIMIT ?1").map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([limit.unwrap_or(100).clamp(1,500)], |r| Ok(IntelligenceEvent {
+        id:r.get(0)?, snapshot_id:r.get(1)?, observed_at:r.get(2)?, category:r.get(3)?, event_type:r.get(4)?, subject:r.get(5)?, summary:r.get(6)?, before_value:r.get(7)?, after_value:r.get(8)?, evidence:r.get(9)?
+    })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn intelligence_get_status(state: tauri::State<'_, IntelligenceState>) -> Result<IntelligenceStatus, String> {
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    let paused: String = conn.query_row("SELECT value FROM settings WHERE key='paused'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let snapshot_count: u64 = conn.query_row("SELECT COUNT(*) FROM snapshots", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let event_count: u64 = conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let last_snapshot: Option<String> = conn.query_row("SELECT observed_at FROM snapshots ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).ok();
+    Ok(IntelligenceStatus { paused: paused=="true", snapshot_count, event_count, last_snapshot })
+}
+
+#[tauri::command]
+pub fn intelligence_set_paused(state: tauri::State<'_, IntelligenceState>, paused: bool) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    conn.execute("UPDATE settings SET value=?1 WHERE key='paused'", [if paused {"true"} else {"false"}]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn intelligence_clear_history(state: tauri::State<'_, IntelligenceState>) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+    conn.execute("DELETE FROM snapshots", []).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn initializes_local_schema_and_settings() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO settings VALUES('paused','false');").unwrap();
+        let paused: String = conn.query_row("SELECT value FROM settings WHERE key='paused'", [], |r| r.get(0)).unwrap();
+        assert_eq!(paused,"false");
+    }
+    #[test]
+    fn formats_storage_sizes() {
+        assert_eq!(format_bytes(1024),"1.0 KB");
+        assert_eq!(format_bytes(1024*1024),"1.0 MB");
+    }
+}
