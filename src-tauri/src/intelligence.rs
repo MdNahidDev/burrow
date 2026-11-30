@@ -123,8 +123,9 @@ fn measure_folder(root: &Path) -> Result<FolderMeasurement, String> {
     let started = Instant::now();
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     let mut result = FolderMeasurement { bytes: 0, files: 0, directories: 0, truncated: false };
+    let mut entries_seen = 0u64;
     while let Some((dir, depth)) = stack.pop() {
-        if started.elapsed() > std::time::Duration::from_secs(8) || result.files >= 100_000 || depth >= 32 {
+        if started.elapsed() > std::time::Duration::from_secs(8) || entries_seen >= 100_000 || depth >= 32 {
             result.truncated = true; break;
         }
         let entries = match std::fs::read_dir(&dir) { Ok(v) => v, Err(_) => { result.truncated = true; continue; } };
