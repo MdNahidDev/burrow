@@ -13,6 +13,7 @@ mod cleaner;
 mod files;
 mod native;
 mod appx;
+mod intelligence;
 
 
 #[cfg(test)]
@@ -1212,8 +1213,19 @@ async fn run_winget_upgrade(package_id: String, dry_run: bool) -> Result<String,
 fn main() {
     tauri::Builder::default()
         .manage(TelemetryState::new())
+        .setup(|app| {
+            let state = intelligence::IntelligenceState::new(app.handle())
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(state);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_system_telemetry,
+            intelligence::intelligence_create_snapshot,
+            intelligence::intelligence_list_events,
+            intelligence::intelligence_get_status,
+            intelligence::intelligence_set_paused,
+            intelligence::intelligence_clear_history,
             get_battery_health,
             get_drive_health,
             scan_windows_targets,
