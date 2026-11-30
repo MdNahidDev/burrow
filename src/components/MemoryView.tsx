@@ -103,8 +103,8 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
     <div className="glass-panel rounded-2xl p-5">
       <div className="flex items-center gap-2 font-semibold"><Database className="w-4 h-4"/> What Burrow records</div>
       <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm text-[var(--text-secondary)]">
-        <div className="flex gap-2"><HardDrive className="w-4 h-4 mt-0.5 shrink-0"/> Aggregate volume capacity and used-space measurements
-        <div className="flex gap-2"><Folder className="w-4 h-4 mt-0.5 shrink-0"/> Metadata-only measurements for folders you explicitly select</div></div>
+        <div className="flex gap-2"><HardDrive className="w-4 h-4 mt-0.5 shrink-0"/> Aggregate volume capacity and used-space measurements</div>
+        <div className="flex gap-2"><Folder className="w-4 h-4 mt-0.5 shrink-0"/> Metadata-only measurements for folders you explicitly select</div>
         <div className="flex gap-2"><Package className="w-4 h-4 mt-0.5 shrink-0"/> Installed desktop app names, versions and publishers</div>
         <div className="flex gap-2"><Rocket className="w-4 h-4 mt-0.5 shrink-0"/> Startup entry names, locations, publishers and enabled state</div>
       </div>
