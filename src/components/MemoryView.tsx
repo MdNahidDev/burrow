@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Clock3, Database, Pause, Play, RefreshCw, ShieldCheck, Trash2, HardDrive, Package, Rocket, ChevronDown, ChevronUp } from 'lucide-react';
+import { Activity, Clock3, Database, Pause, Play, RefreshCw, ShieldCheck, Trash2, HardDrive, Package, Rocket, FolderPlus, Folder, X, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   clearMemoryHistoryTauri,
   createMemorySnapshotTauri,
   getMemoryStatusTauri,
   listMemoryEventsTauri,
   setMemoryPausedTauri,
+  listMemoryFoldersTauri, addMemoryFolderTauri, removeMemoryFolderTauri, pickFolderTauri,
+  type MonitoredFolder,
   isTauriRuntime,
   type MemoryEvent,
   type MemoryStatus,
@@ -25,6 +27,7 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
   const nativeRuntime = isTauriRuntime();
   const [status, setStatus] = useState<MemoryStatus | null>(null);
   const [events, setEvents] = useState<MemoryEvent[]>([]);
+  const [folders, setFolders] = useState<MonitoredFolder[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
@@ -32,12 +35,24 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
   const refresh = useCallback(async () => {
     if (!nativeRuntime) return;
     try {
-      const [nextStatus, nextEvents] = await Promise.all([getMemoryStatusTauri(), listMemoryEventsTauri(150)]);
-      setStatus(nextStatus); setEvents(nextEvents); setError(null);
+      const [nextStatus, nextEvents, nextFolders] = await Promise.all([getMemoryStatusTauri(), listMemoryEventsTauri(150), listMemoryFoldersTauri()]);
+      setStatus(nextStatus); setEvents(nextEvents); setFolders(nextFolders); setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [nativeRuntime]);
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const addFolder = async () => {
+    setBusy(true); setError(null);
+    try { const path = await pickFolderTauri(); if (!path) return; await addMemoryFolderTauri(path); await refresh(); onNotify('Folder added to Burrow Memory.'); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const removeFolder = async (id: string) => {
+    setBusy(true);
+    try { await removeMemoryFolderTauri(id); await refresh(); onNotify('Folder removed from future snapshots.'); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
   const takeSnapshot = async () => {
     setBusy(true); setError(null);
     try {
@@ -88,12 +103,20 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
     <div className="glass-panel rounded-2xl p-5">
       <div className="flex items-center gap-2 font-semibold"><Database className="w-4 h-4"/> What Burrow records</div>
       <div className="mt-3 grid sm:grid-cols-2 gap-3 text-sm text-[var(--text-secondary)]">
-        <div className="flex gap-2"><HardDrive className="w-4 h-4 mt-0.5 shrink-0"/> Aggregate volume capacity and used-space measurements</div>
+        <div className="flex gap-2"><HardDrive className="w-4 h-4 mt-0.5 shrink-0"/> Aggregate volume capacity and used-space measurements
+        <div className="flex gap-2"><Folder className="w-4 h-4 mt-0.5 shrink-0"/> Metadata-only measurements for folders you explicitly select</div></div>
         <div className="flex gap-2"><Package className="w-4 h-4 mt-0.5 shrink-0"/> Installed desktop app names, versions and publishers</div>
         <div className="flex gap-2"><Rocket className="w-4 h-4 mt-0.5 shrink-0"/> Startup entry names, locations, publishers and enabled state</div>
       </div>
       <p className="mt-3 text-xs text-[var(--text-muted)]">Stored in a local SQLite database. Startup command strings are deliberately excluded. No file contents, personal documents, browser history, screenshots or keystrokes are collected. Snapshots run only when you request them.</p>
     </div>
+
+    <section className="glass-panel rounded-2xl p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold flex items-center gap-2"><Folder className="w-4 h-4"/> Folder storage history</h2><p className="mt-1 text-xs text-[var(--text-secondary)]">Choose specific folders to compare aggregate size and item counts across manual snapshots.</p></div>
+      <button onClick={() => void addFolder()} disabled={busy} className="glass-pill rounded-full px-3 py-2 text-sm inline-flex items-center gap-2 disabled:opacity-50"><FolderPlus className="w-4 h-4"/> Add folder</button></div>
+      <p className="text-xs text-[var(--text-muted)]">Burrow stores the selected folder path locally so it can scan it again. Scans read metadata only, never file contents or names; symbolic links are skipped. Each scan stops at 100,000 files, 32 directory levels or 8 seconds. Some results may therefore be incomplete.</p>
+      {folders.length === 0 ? <p className="text-sm text-[var(--text-secondary)]">No folders selected. Nothing outside system volume totals is scanned.</p> : <ul className="space-y-2">{folders.map(folder => <li key={folder.id} className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-inset)] px-3 py-2"><span className="min-w-0"><strong className="block text-sm truncate">{folder.label}</strong><span className="block text-xs text-[var(--text-muted)] truncate">{folder.path}</span></span><button aria-label={`Remove ${folder.label}`} title="Remove folder" onClick={() => void removeFolder(folder.id)} disabled={busy} className="p-2 text-[var(--text-muted)] hover:text-[var(--status-danger)]"><X className="w-4 h-4"/></button></li>)}</ul>}
+    </section>
 
     <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Change timeline</h2><p className="text-xs text-[var(--text-secondary)]">New, removed and changed inventory items, with evidence.</p></div><button onClick={() => void refresh()} className="glass-pill rounded-full p-2" aria-label="Refresh timeline"><RefreshCw className="w-4 h-4"/></button></div>
     {events.length === 0 ? <div className="glass-panel rounded-2xl p-8 text-center"><Clock3 className="w-8 h-8 mx-auto text-[var(--text-muted)]"/><div className="mt-3 font-medium">Your timeline starts with a baseline</div><p className="mt-1 text-sm text-[var(--text-secondary)]">Take your first snapshot. Later snapshots reveal what changed.</p></div> :
