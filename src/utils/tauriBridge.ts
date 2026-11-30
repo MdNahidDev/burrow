@@ -340,4 +340,3 @@ export interface MonitoredFolder { id: string; label: string; path: string }
 export const listMemoryFoldersTauri = () => invokeTauri<MonitoredFolder[]>('intelligence_list_folders');
 export const addMemoryFolderTauri = (path: string) => invokeTauri<MonitoredFolder>('intelligence_add_folder', { path });
 export const removeMemoryFolderTauri = (id: string) => invokeTauri<void>('intelligence_remove_folder', { id });
-export const pickFolderTauri = () => invokeTauri<string | null>('pick_folder');
