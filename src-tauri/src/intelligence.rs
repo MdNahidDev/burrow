@@ -409,4 +409,35 @@ mod tests {
         assert_eq!(format_bytes(1024),"1.0 KB");
         assert_eq!(format_bytes(1024*1024),"1.0 MB");
     }
+
+    #[test]
+    fn folder_measurement_counts_metadata_only() {
+        let root = std::env::temp_dir().join(format!("burrow-memory-test-{}", std::process::id()));
+        let nested = root.join("nested");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("one.bin"), vec![0u8; 17]).unwrap();
+        std::fs::write(nested.join("two.bin"), vec![0u8; 29]).unwrap();
+
+        let measured = measure_folder(&root).unwrap();
+        assert_eq!(measured.bytes, 46);
+        assert_eq!(measured.files, 2);
+        assert!(measured.directories >= 1);
+        assert!(!measured.truncated);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn folder_observation_never_contains_file_names() {
+        let root = std::env::temp_dir().join(format!("burrow-memory-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("private-document-name.txt"), b"secret content").unwrap();
+        let root_entry = MonitoredFolder { id: "folder-test".into(), label: "Selected folder".into(), path: root.to_string_lossy().to_string() };
+        let observations = folder_observations(&[root_entry]);
+        let serialized = serde_json::to_string(&observations[0].value).unwrap();
+        assert!(!serialized.contains("private-document-name"));
+        assert!(!serialized.contains("secret content"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
