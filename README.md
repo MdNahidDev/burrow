@@ -61,3 +61,18 @@ not estimate or substitute a fabricated sensor reading.
 
 On the `feature/windows-health-and-appx` branch, the Windows workflow runs TypeScript checks and
 builds the Tauri Windows app. Rust unit tests are also invoked in the workflow.
+
+
+## Burrow Memory (Intelligence preview)
+
+Burrow Memory adds a local, evidence-led history of selected system inventory:
+
+- Manual snapshots of aggregate volume capacity/used space and installed desktop-app inventory.
+- A change timeline for added, removed and changed observations.
+- Expandable evidence details showing the previous and latest recorded values.
+- Pause/resume controls and deletion of local history.
+- A bounded history of the latest 100 snapshots.
+
+Snapshots are stored in a SQLite database under the Tauri application data directory. The feature does not run background monitoring and does not collect file contents, personal documents, browser history, screenshots or keystrokes. Installed-app inventory is read from Windows uninstall registry entries and may omit portable apps and some Store apps. Storage measurements describe whole mounted volumes; they do not attribute growth to individual folders. A detected change is an observation, not proof of its cause.
+
+Open **Memory** in the main navigation and choose **Take snapshot**. The first snapshot establishes a baseline; subsequent snapshots populate the timeline.
