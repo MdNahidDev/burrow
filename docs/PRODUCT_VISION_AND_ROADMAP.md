@@ -112,20 +112,25 @@ Never store secrets, file contents, command-line arguments that may contain secr
 
 **Exit criteria:** local history is reliable, inspectable, bounded, and user-controllable.
 
-### Phase 1 — Burrow Memory (first public milestone)
-- First-run baseline wizard with clear collection choices.
-- Snapshot installed apps and startup configuration. (Startup Run entries are now included; command strings are not retained.)
-- Snapshot aggregate storage usage for selected roots.
-- Build the timeline and before/after comparison.
-- Record Burrow's own cleanup, uninstall, and optimization actions.
+### Phase 1 — Burrow Memory (first implementation slice)
+- [x] Local SQLite snapshots, timeline and bounded retention (latest 100 snapshots).
+- [x] Installed desktop-app inventory and Windows startup entry comparisons; command strings are excluded.
+- [x] Aggregate mounted-volume measurements.
+- [x] Opt-in, user-selected folder measurements with metadata-only bounded traversal.
+- [x] Pause/resume, remove monitored roots, clear history and browser-runtime explanation.
+- [ ] First-run baseline wizard and explicit per-category collection controls.
+- [ ] Record Burrow's own cleanup, uninstall and optimization actions.
+- [ ] Database migrations, corruption recovery and fuller integration tests.
 
 **Exit criteria:** users can answer "what changed since last week?" with evidence and without cloud access.
 
 ### Phase 2 — Change Intelligence
-- Storage drift detection and folder-growth attribution.
-- Detect newly added/removed startup entries and installed apps.
-- Explain confidence and unknown causes.
-- Add anomaly rules based on the machine's own baseline.
+- [x] Detect newly added/removed startup entries and installed desktop apps.
+- [x] Compare selected-folder storage measurements and report observed deltas when both scans are complete.
+- [x] Explain incomplete/unavailable folder scans without claiming deletion or inventing size deltas.
+- [ ] Attribution across multiple folders and whole-volume changes.
+- [ ] Anomaly rules based on the machine's own baseline.
+- [ ] Confidence controls and the ability to dismiss or challenge insights.
 
 **Exit criteria:** each insight links to evidence and can be challenged or dismissed.
 
@@ -194,4 +199,4 @@ The first Burrow Memory slice is implemented on `feature/burrow-intelligence`:
 - Folder paths are retained locally to allow repeat snapshots; users can remove a monitored root.
 - Browser preview explains that native Windows collection requires the desktop app.
 
-Folder measurements describe observed metadata, not the cause of storage changes. They are manual snapshots, not background monitoring. Windows CI is required before treating this slice as release-ready.
+Folder measurements describe observed metadata, not the cause of storage changes. They are manual snapshots, not background monitoring. The latest Windows workflow passed on commit 281ba147; subsequent hardening changes require their own CI verification before release.
