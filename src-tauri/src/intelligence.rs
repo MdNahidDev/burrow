@@ -101,7 +101,8 @@ impl IntelligenceState {
                evidence TEXT NOT NULL
              );
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-             INSERT OR IGNORE INTO settings(key, value) VALUES ('paused', 'false');"
+             INSERT OR IGNORE INTO settings(key, value) VALUES ('paused', 'false');
+             PRAGMA user_version=1;"
         ).map_err(|e| format!("Could not initialize intelligence database: {e}"))?;
         Ok(Self { db: Mutex::new(conn) })
     }
@@ -213,6 +214,12 @@ pub async fn intelligence_create_snapshot(
                     let before_v: Value = serde_json::from_str(&old_value).unwrap_or(Value::Null);
                     let old_used = before_v.get("usedBytes").and_then(Value::as_u64).unwrap_or(0);
                     let new_used = item.value.get("usedBytes").and_then(Value::as_u64).unwrap_or(0);
+                    let old_total = before_v.get("totalBytes").and_then(Value::as_u64).unwrap_or(0);
+                    let new_total = item.value.get("totalBytes").and_then(Value::as_u64).unwrap_or(0);
+                    // Ignore routine filesystem churn below 64 MiB unless volume capacity changed.
+                    if old_total == new_total && old_used.abs_diff(new_used) < 64 * 1024 * 1024 {
+                        continue;
+                    }
                     let delta = new_used as i128 - old_used as i128;
                     format!("{} used space {} by {}.", item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64))
                 } else { format!("{} changed between snapshots.", item.label) };
