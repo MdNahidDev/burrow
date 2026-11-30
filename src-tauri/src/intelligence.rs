@@ -301,6 +301,15 @@ pub async fn intelligence_create_snapshot(
                     }
                     let delta = new_used as i128 - old_used as i128;
                     format!("{} used space {} by {}.", item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64))
+                } else if item.category == "folder" {
+                    let before_v: Value = serde_json::from_str(&old_value).unwrap_or(Value::Null);
+                    let old_bytes = before_v.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+                    let new_bytes = item.value.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+                    let old_files = before_v.get("files").and_then(Value::as_u64).unwrap_or(0);
+                    let new_files = item.value.get("files").and_then(Value::as_u64).unwrap_or(0);
+                    let delta = new_bytes as i128 - old_bytes as i128;
+                    format!("{} measured size {} by {}; file count {} → {}. This is an observed difference, not a cause attribution.",
+                        item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64), old_files, new_files)
                 } else { format!("{} changed between snapshots.", item.label) };
                 ("changed", Some(old_value), summary)
             }
