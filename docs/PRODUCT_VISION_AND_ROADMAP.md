@@ -182,3 +182,16 @@ Measure product value, not vanity metrics:
 - Do not upload telemetry by default.
 
 **North star:** Burrow should be the most understandable and trustworthy explanation of what is happening on a person's own PC.
+
+
+## Implementation status — 30 November 2026
+
+The first Burrow Memory slice is implemented on `feature/burrow-intelligence`:
+- Local SQLite snapshots and bounded timeline history (latest 100 snapshots).
+- Aggregate volume measurements and installed desktop application inventory.
+- Windows Run startup entry inventory with enabled-state comparisons; startup command strings are not retained.
+- Opt-in, user-selected folder metadata snapshots. Scans do not read file contents or persist file names. Traversal skips symbolic links and is bounded by 100,000 files, 32 directory levels, and 8 seconds per selected root. Inaccessible or removed roots are skipped; bounded scans are explicitly marked as truncated.
+- Folder paths are retained locally to allow repeat snapshots; users can remove a monitored root.
+- Browser preview explains that native Windows collection requires the desktop app.
+
+Folder measurements describe observed metadata, not the cause of storage changes. They are manual snapshots, not background monitoring. Windows CI is required before treating this slice as release-ready.
