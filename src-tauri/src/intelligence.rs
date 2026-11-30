@@ -75,14 +75,19 @@ fn db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("intelligence.sqlite3"))
 }
 
-impl IntelligenceState {
-    pub fn new(app: &tauri::AppHandle) -> Result<Self, String> {
-        let conn = Connection::open(db_path(app)?).map_err(|e| format!("Could not open local intelligence database: {e}"))?;
+const DATABASE_SCHEMA_VERSION: i64 = 1;
+
+fn initialize_schema(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")
+        .map_err(|e| format!("Could not configure intelligence database: {e}"))?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| format!("Could not read intelligence database version: {e}"))?;
+    if version > DATABASE_SCHEMA_VERSION {
+        return Err(format!("Burrow Memory database version {version} is newer than this app supports."));
+    }
+    if version == 0 {
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA foreign_keys=ON;
-             PRAGMA secure_delete=ON;
-             CREATE TABLE IF NOT EXISTS snapshots (
+            "CREATE TABLE IF NOT EXISTS snapshots (
                id INTEGER PRIMARY KEY AUTOINCREMENT,
                observed_at TEXT NOT NULL,
                schema_version INTEGER NOT NULL,
@@ -113,7 +118,17 @@ impl IntelligenceState {
              CREATE TABLE IF NOT EXISTS monitored_folders (id TEXT PRIMARY KEY, label TEXT NOT NULL, path TEXT NOT NULL);
              INSERT OR IGNORE INTO settings(key, value) VALUES ('paused', 'false');
              PRAGMA user_version=1;"
-        ).map_err(|e| format!("Could not initialize intelligence database: {e}"))?;
+        ).map_err(|e| format!("Could not initialize intelligence database schema: {e}"))?;
+    }
+    Ok(())
+}
+
+impl IntelligenceState {
+    pub fn new(app: &tauri::AppHandle) -> Result<Self, String> {
+        let conn = Connection::open(db_path(app)?).map_err(|e| format!("Could not open local intelligence database: {e}"))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(|e| format!("Could not configure local database journal: {e}"))?;
+        initialize_schema(&conn)?;
         Ok(Self { db: Mutex::new(conn) })
     }
 }
@@ -447,9 +462,23 @@ mod tests {
     #[test]
     fn initializes_local_schema_and_settings() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO settings VALUES('paused','false');").unwrap();
+        initialize_schema(&conn).unwrap();
         let paused: String = conn.query_row("SELECT value FROM settings WHERE key='paused'", [], |r| r.get(0)).unwrap();
         assert_eq!(paused,"false");
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, DATABASE_SCHEMA_VERSION);
+        let table_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('snapshots','observations','events','settings','monitored_folders')",
+            [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(table_count, 5);
+    }
+
+    #[test]
+    fn rejects_newer_database_schema() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA user_version=99;").unwrap();
+        assert!(initialize_schema(&conn).unwrap_err().contains("newer than this app supports"));
     }
     #[test]
     fn formats_storage_sizes() {
