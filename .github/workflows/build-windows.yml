@@ -2,7 +2,7 @@ name: Build Windows app
 on:
   workflow_dispatch:
   push:
-    branches: ['feature/windows-health-and-appx']
+    branches: ['feature/windows-health-and-appx', 'feature/burrow-intelligence']
     tags: ['v*']
 permissions:
   contents: read
