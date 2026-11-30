@@ -67,12 +67,12 @@ builds the Tauri Windows app. Rust unit tests are also invoked in the workflow.
 
 Burrow Memory adds a local, evidence-led history of selected system inventory:
 
-- Manual snapshots of aggregate volume capacity/used space and installed desktop-app inventory.
-- A change timeline for added, removed and changed observations.
-- Expandable evidence details showing the previous and latest recorded values.
-- Pause/resume controls and deletion of local history.
+- Manual snapshots of aggregate volume capacity/used space, installed desktop-app inventory and Windows startup entries.
+- Optional snapshots of folders explicitly selected by the user, reporting aggregate bytes and item counts only.
+- A change timeline for added, removed and changed observations, with expandable before/after evidence.
+- Pause/resume controls, removal of monitored folder roots, and deletion of local snapshot history.
 - A bounded history of the latest 100 snapshots.
 
-Snapshots are stored in a SQLite database under the Tauri application data directory. The feature does not run background monitoring and does not collect file contents, personal documents, browser history, screenshots or keystrokes. Installed-app inventory is read from Windows uninstall registry entries and may omit portable apps and some Store apps. Storage measurements describe whole mounted volumes; they do not attribute growth to individual folders. A detected change is an observation, not proof of its cause.
+Snapshots are stored in a SQLite database under the Tauri application data directory. The feature does not run background monitoring and does not collect file contents, file names, browser history, screenshots or keystrokes. Startup command strings are excluded because they may contain private arguments. Installed-app inventory is read from Windows uninstall registry entries and may omit portable apps and some Store apps. Folder paths are retained locally so selected roots can be scanned again; remove a root to stop future measurements. Folder scans skip links/reparse points and stop after 100,000 entries, 32 directory levels or 8 seconds. Inaccessible and truncated scans are explicitly marked; they are not treated as reliable size deltas. Volume and folder measurements describe observed metadata, not the cause of a change.
 
-Open **Memory** in the main navigation and choose **Take snapshot**. The first snapshot establishes a baseline; subsequent snapshots populate the timeline.
+Open **Memory** in the main navigation. Select **Add folder** only for roots you want included, then choose **Take snapshot**. The first snapshot establishes a baseline; later snapshots compare observations.
