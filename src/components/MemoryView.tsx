@@ -20,7 +20,7 @@ function displayTime(value: string | null | undefined) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 function categoryIcon(category: string) {
-  return category === 'storage' ? HardDrive : category === 'application' ? Package : category === 'startup' ? Rocket : Activity;
+  return category === 'storage' ? HardDrive : category === 'application' ? Package : category === 'startup' ? Rocket : category === 'folder' ? Folder : Activity;
 }
 
 export function MemoryView({ onNotify }: { onNotify: (message: string) => void }) {
@@ -72,7 +72,7 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
     finally { setBusy(false); }
   };
   const clearHistory = async () => {
-    if (!window.confirm('Delete all Burrow Memory snapshots and timeline events from this PC? This cannot be undone.')) return;
+    if (!window.confirm('Delete all Burrow Memory snapshots and timeline events from this PC? Selected folder settings will remain so future snapshots can continue. This cannot be undone.')) return;
     setBusy(true);
     try { await clearMemoryHistoryTauri(); await refresh(); onNotify('Burrow Memory history deleted.'); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
