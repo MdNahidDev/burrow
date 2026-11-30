@@ -8,6 +8,7 @@ import { DryRunDrawer, type ActionExecutionItem } from './components/DryRunDrawe
 import { OptimizeView } from './components/OptimizeView';
 import { ProfilesView } from './components/ProfilesView';
 import { StatusView } from './components/StatusView';
+import { MemoryView } from './components/MemoryView';
 import {
   getTelemetryProfile,
   WINDOWS_APPS,
@@ -75,7 +76,7 @@ import {
   startupFromNative,
 } from './utils/nativeData';
 
-type MainTab = 'clean' | 'apps' | 'optimize' | 'analyzer' | 'status';
+type MainTab = 'clean' | 'apps' | 'optimize' | 'analyzer' | 'status' | 'memory';
 type SettingsTab = 'presets' | 'appearance';
 
 const WINDOWS_OS = 'windows' as const;
@@ -86,6 +87,7 @@ const TOP_TABS: Array<{ id: MainTab; label: string }> = [
   { id: 'optimize', label: 'Optimize' },
   { id: 'analyzer', label: 'Analyze' },
   { id: 'status', label: 'Status' },
+  { id: 'memory', label: 'Memory' },
 ];
 
 const BACKDROP_VAR_BY_TAB: Record<MainTab, string> = {
@@ -94,6 +96,7 @@ const BACKDROP_VAR_BY_TAB: Record<MainTab, string> = {
   optimize: 'var(--backdrop-optimize)',
   analyzer: 'var(--backdrop-analyze)',
   status: 'var(--backdrop-status)',
+  memory: 'var(--backdrop-status)',
 };
 
 type RunSection = 'clean' | 'uninstall' | 'updates' | 'startup' | 'optimize';
@@ -1069,6 +1072,8 @@ export default function App() {
             onNotify={showToast}
           />
         )}
+
+        {activeTab === 'memory' && <MemoryView onNotify={showToast} />}
 
         {activeTab === 'status' && (
           <StatusView
