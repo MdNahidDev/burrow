@@ -129,26 +129,43 @@ fn measure_folder(root: &Path) -> Result<FolderMeasurement, String> {
         }
         let entries = match std::fs::read_dir(&dir) { Ok(v) => v, Err(_) => { result.truncated = true; continue; } };
         for entry in entries.flatten() {
-            if started.elapsed() > std::time::Duration::from_secs(8) || result.files >= 100_000 { result.truncated = true; break; }
-            let Ok(kind) = entry.file_type() else { result.truncated = true; continue; };
-            // Never follow symlinks, junctions, or other reparse points.
-            if kind.is_symlink() { continue; }
-            if kind.is_dir() { result.directories += 1; stack.push((entry.path(), depth + 1)); }
-            else if kind.is_file() { if let Ok(meta) = entry.metadata() { result.files += 1; result.bytes = result.bytes.saturating_add(meta.len()); } }
+            if started.elapsed() > std::time::Duration::from_secs(8) || entries_seen >= 100_000 {
+                result.truncated = true; break;
+            }
+            entries_seen += 1;
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { result.truncated = true; continue; };
+            if meta.file_type().is_symlink() { continue; }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+                if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 { continue; }
+            }
+            if meta.is_dir() { result.directories += 1; stack.push((path, depth + 1)); }
+            else if meta.is_file() { result.files += 1; result.bytes = result.bytes.saturating_add(meta.len()); }
         }
     }
     Ok(result)
 }
 
 fn folder_observations(roots: &[MonitoredFolder]) -> Vec<Observation> {
-    roots.iter().filter_map(|root| {
-        let measurement = match measure_folder(Path::new(&root.path)) { Ok(v) => v, Err(_) => return None };
-        Some(Observation {
-            key: format!("folder:{}", root.id), category: "folder".into(), label: root.label.clone(),
-            value: json!({"bytes":measurement.bytes,"files":measurement.files,"directories":measurement.directories,"truncated":measurement.truncated}),
-            evidence: if measurement.truncated { "User-selected folder metadata scan; bounded at 100,000 files, 32 directory levels or 8 seconds. Some content may be uncounted. No names or file contents are stored; symbolic links are skipped.".into() }
-                else { "User-selected folder metadata scan. Aggregate file sizes and counts only; no names or file contents are stored. Symbolic links are skipped.".into() },
-        })
+    roots.iter().map(|root| {
+        let (value, evidence) = match measure_folder(Path::new(&root.path)) {
+            Ok(measurement) => (
+                json!({"available":true,"bytes":measurement.bytes,"files":measurement.files,"directories":measurement.directories,"truncated":measurement.truncated}),
+                if measurement.truncated {
+                    "User-selected folder metadata scan; bounded at 100,000 total entries, 32 directory levels or 8 seconds. The measurement is incomplete and should not be treated as a full size comparison. No names or file contents are stored; links and reparse points are skipped."
+                } else {
+                    "User-selected folder metadata scan. Aggregate file sizes and counts only; no names or file contents are stored. Links and reparse points are skipped."
+                }
+            ),
+            Err(_) => (
+                json!({"available":false}),
+                "The selected folder could not be read during this snapshot. It may have moved, been removed or become inaccessible; this is not evidence that its contents were deleted."
+            ),
+        };
+        Observation { key: format!("folder:{}", root.id), category: "folder".into(), label: root.label.clone(), value, evidence: evidence.into() }
     }).collect()
 }
 
@@ -224,6 +241,13 @@ ConvertTo-Json -InputObject $items -Depth 3 -Compress
 pub async fn intelligence_create_snapshot(
     state: tauri::State<'_, IntelligenceState>,
 ) -> Result<IntelligenceSnapshotResult, String> {
+    {
+        let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
+        let paused: String = conn.query_row("SELECT value FROM settings WHERE key='paused'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if paused == "true" {
+            return Err("Burrow Memory is paused. Resume it before taking a snapshot.".into());
+        }
+    }
     // Read opt-in folder roots before scanning; the paths are stored locally so the user can remove them.
     let roots = {
         let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
@@ -303,13 +327,25 @@ pub async fn intelligence_create_snapshot(
                     format!("{} used space {} by {}.", item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64))
                 } else if item.category == "folder" {
                     let before_v: Value = serde_json::from_str(&old_value).unwrap_or(Value::Null);
-                    let old_bytes = before_v.get("bytes").and_then(Value::as_u64).unwrap_or(0);
-                    let new_bytes = item.value.get("bytes").and_then(Value::as_u64).unwrap_or(0);
-                    let old_files = before_v.get("files").and_then(Value::as_u64).unwrap_or(0);
-                    let new_files = item.value.get("files").and_then(Value::as_u64).unwrap_or(0);
-                    let delta = new_bytes as i128 - old_bytes as i128;
-                    format!("{} measured size {} by {}; file count {} → {}. This is an observed difference, not a cause attribution.",
-                        item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64), old_files, new_files)
+                    let was_available = before_v.get("available").and_then(Value::as_bool).unwrap_or(true);
+                    let is_available = item.value.get("available").and_then(Value::as_bool).unwrap_or(true);
+                    let was_truncated = before_v.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+                    let is_truncated = item.value.get("truncated").and_then(Value::as_bool).unwrap_or(false);
+                    if !is_available {
+                        format!("{} could not be measured in this snapshot. Its previous measurement is retained as history; this is not evidence of deletion.", item.label)
+                    } else if !was_available {
+                        format!("{} is accessible again. This snapshot establishes a new measurement; no size delta is inferred from the unavailable period.", item.label)
+                    } else if was_truncated || is_truncated {
+                        format!("{} produced an incomplete scan in at least one of the compared snapshots. A reliable size change cannot be calculated.", item.label)
+                    } else {
+                        let old_bytes = before_v.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+                        let new_bytes = item.value.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+                        let old_files = before_v.get("files").and_then(Value::as_u64).unwrap_or(0);
+                        let new_files = item.value.get("files").and_then(Value::as_u64).unwrap_or(0);
+                        let delta = new_bytes as i128 - old_bytes as i128;
+                        format!("{} measured size {} by {}; file count {} → {}. This is an observed difference, not a cause attribution.",
+                            item.label, if delta >= 0 {"increased"} else {"decreased"}, format_bytes(delta.unsigned_abs() as u64), old_files, new_files)
+                    }
                 } else { format!("{} changed between snapshots.", item.label) };
                 ("changed", Some(old_value), summary)
             }
@@ -320,6 +356,7 @@ pub async fn intelligence_create_snapshot(
         event_count += 1;
     }
     for (key,(category,label,old_value)) in previous {
+        if category == "folder" { continue; }
         let evidence = format!("Present in previous snapshot only; current inventory no longer reports this item. Key: {key}");
         tx.execute("INSERT INTO events(snapshot_id, observed_at, category, event_type, subject, summary, before_value, after_value, evidence) VALUES (?1,?2,?3,'removed',?4,?5,?6,NULL,?7)",
             params![snapshot_id,observed_at,category,label,format!("{} is no longer present in the latest inventory.",label),old_value,evidence]).map_err(|e| e.to_string())?;
