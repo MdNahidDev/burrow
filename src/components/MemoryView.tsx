@@ -6,6 +6,7 @@ import {
   getMemoryStatusTauri,
   listMemoryEventsTauri,
   setMemoryPausedTauri,
+  isTauriRuntime,
   type MemoryEvent,
   type MemoryStatus,
 } from '../utils/tauriBridge';
@@ -21,6 +22,7 @@ function categoryIcon(category: string) {
 }
 
 export function MemoryView({ onNotify }: { onNotify: (message: string) => void }) {
+  const nativeRuntime = isTauriRuntime();
   const [status, setStatus] = useState<MemoryStatus | null>(null);
   const [events, setEvents] = useState<MemoryEvent[]>([]);
   const [busy, setBusy] = useState(false);
@@ -28,11 +30,12 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
   const [expanded, setExpanded] = useState<number | null>(null);
 
   const refresh = useCallback(async () => {
+    if (!nativeRuntime) return;
     try {
       const [nextStatus, nextEvents] = await Promise.all([getMemoryStatusTauri(), listMemoryEventsTauri(150)]);
       setStatus(nextStatus); setEvents(nextEvents); setError(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-  }, []);
+  }, [nativeRuntime]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const takeSnapshot = async () => {
@@ -60,6 +63,8 @@ export function MemoryView({ onNotify }: { onNotify: (message: string) => void }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
+
+  if (!nativeRuntime) return <div className="glass-panel rounded-2xl p-8 text-center space-y-3"><ShieldCheck className="w-9 h-9 mx-auto text-[var(--text-muted)]"/><h1 className="text-2xl font-semibold">Burrow Memory</h1><p className="max-w-xl mx-auto text-sm text-[var(--text-secondary)]">Memory uses a local SQLite database and Windows system collectors. Open the installed Burrow desktop app to create snapshots and view your PC history. The browser preview does not collect system data.</p></div>;
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-end justify-between gap-4">
