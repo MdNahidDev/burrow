@@ -114,7 +114,7 @@ Never store secrets, file contents, command-line arguments that may contain secr
 
 ### Phase 1 — Burrow Memory (first public milestone)
 - First-run baseline wizard with clear collection choices.
-- Snapshot installed apps and startup configuration.
+- Snapshot installed apps and startup configuration. (Startup Run entries are now included; command strings are not retained.)
 - Snapshot aggregate storage usage for selected roots.
 - Build the timeline and before/after comparison.
 - Record Burrow's own cleanup, uninstall, and optimization actions.
