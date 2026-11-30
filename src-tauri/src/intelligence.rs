@@ -48,13 +48,13 @@ pub struct IntelligenceStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MonitoredFolder { pub id: String, pub label: String, pub path: String }
 
 #[derive(Debug, Clone)]
 struct FolderMeasurement { bytes: u64, files: u64, directories: u64, truncated: bool }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Observation {
     key: String,
     category: String,
@@ -228,8 +228,9 @@ pub async fn intelligence_create_snapshot(
     let roots = {
         let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
         let mut stmt = conn.prepare("SELECT id,label,path FROM monitored_folders ORDER BY label").map_err(|e| e.to_string())?;
-        stmt.query_map([], |r| Ok(MonitoredFolder { id:r.get(0)?, label:r.get(1)?, path:r.get(2)? }))
-            .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?
+        let rows = stmt.query_map([], |r| Ok(MonitoredFolder { id:r.get(0)?, label:r.get(1)?, path:r.get(2)? }))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?
     };
     let mut observations = tauri::async_runtime::spawn_blocking(move || collect_observations(roots))
         .await.map_err(|e| e.to_string())??;
@@ -359,8 +360,9 @@ pub fn intelligence_set_paused(state: tauri::State<'_, IntelligenceState>, pause
 pub fn intelligence_list_folders(state: tauri::State<'_, IntelligenceState>) -> Result<Vec<MonitoredFolder>, String> {
     let conn = state.db.lock().map_err(|_| "Intelligence database is unavailable.".to_string())?;
     let mut stmt = conn.prepare("SELECT id,label,path FROM monitored_folders ORDER BY label").map_err(|e| e.to_string())?;
-    stmt.query_map([], |r| Ok(MonitoredFolder { id:r.get(0)?, label:r.get(1)?, path:r.get(2)? }))
-        .map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
+    let rows = stmt.query_map([], |r| Ok(MonitoredFolder { id:r.get(0)?, label:r.get(1)?, path:r.get(2)? }))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
